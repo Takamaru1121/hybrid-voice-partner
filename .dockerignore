@@ -1,0 +1,12 @@
+.git/
+.gitignore
+.venv/
+__pycache__/
+*.wav
+tmp_q.json
+mute_until.txt
+partner_memory.json
+.env
+.env.example
+gcp-credentials.json
+README.md
