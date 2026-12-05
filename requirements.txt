@@ -1,0 +1,5 @@
+gradio
+numpy
+scipy
+requests
+faster-whisper
