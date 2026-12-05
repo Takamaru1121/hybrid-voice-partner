@@ -71,6 +71,7 @@ CHARACTERS = {
 }
 
 def load_memory():
+    """長期記憶JSONを読み込み、欠損時はクラウドDRバックアップから自動復元する。"""
     if os.path.exists(MEMORY_FILE):
         try:
             with open(MEMORY_FILE, "r", encoding="utf-8") as f:
@@ -80,12 +81,14 @@ def load_memory():
     return ["まだユーザーの情報はほとんど知らない。"]
 
 def save_memory(memories):
+    """長期記憶をローカルJSONへ永続化し、非同期スレッドでFirestoreへ同期する。"""
     with open(MEMORY_FILE, "w", encoding="utf-8") as f:
         json.dump(memories, f, ensure_ascii=False, indent=2)
     # ローカル保存後、バックグラウンドでFirestoreへ非同期バックアップ
     cloud_sync.sync_to_cloud_async(memories)
 
 def ask_ollama(messages, json_mode=False, use_cloud=None):
+    """推論ルーター: 選択モードに応じてCloud(Gemini API)またはLocal(Ollama)へリクエストを振り分ける。"""
     is_cloud = (use_cloud if use_cloud is not None else (RUN_MODE == "cloud")) and bool(os.getenv("GEMINI_API_KEY", GEMINI_API_KEY))
     if is_cloud:
         host_g = "https://" + "generativelanguage." + "googleapis.com"
@@ -127,6 +130,7 @@ def ask_ollama(messages, json_mode=False, use_cloud=None):
         return "Windows側のOllamaと繋がらないみたい。起動しているか確認してちょうだい。"
 
 def update_memory(user_text, ai_reply, current_memories, use_cloud=None):
+    """会話履歴から重要なユーザー情報を抽出し、バックグラウンドスレッドで長期記憶を更新する。"""
     prompt = f"""
     現在の「ユーザー記憶リスト」と「直近の会話」から、今後も覚えておくべきユーザーの新情報（名前、趣味、目標、勉強内容など）があれば抽出し、最新の記憶リスト（最大15項目）を作成してください。
     必ずJSON形式（例: {{"memories": ["情報1", "情報2"]}}）で出力してください。
@@ -151,6 +155,7 @@ def format_memory_display(memories):
     return "\n".join([f"・{m}" for m in memories])
 
 def on_backend_change(backend_choice):
+    """オンデマンド・リソース制御: クラウド切替時にローカル推論プロセスを自動停止してDRAMを解放する。"""
     if "クラウド" in backend_choice:
         subprocess.Popen(["powershell.exe", "-NoProfile", "-WindowStyle", "Hidden", "-c", "Stop-Process -Name ollama,ollama_llama_server -Force -ErrorAction SilentlyContinue"])
         return "☁️ クラウド (Gemini) に切替完了（裏のローカルAIメモリを解放しました）"
@@ -159,6 +164,7 @@ def on_backend_change(backend_choice):
         return "🏠 ローカル (Ollama) に切替完了（ローカルAIをスタンバイしました）"
 
 def restart_voicevox():
+    """セルフヒーリング: ハングしたローカルAI・音声エンジンをクリーンアップし自動再起動する。"""
     ps_cmd = (
         "Stop-Process -Name ollama,ollama_llama_server,VOICEVOX,run -Force -ErrorAction SilentlyContinue; "
         "Start-Sleep -Seconds 2; "
@@ -171,11 +177,13 @@ def restart_voicevox():
     return "🔄 Ollama & VOICEVOX を一括再起動中...（約8〜10秒後に完全復活します）"
 
 def stop_voice_now():
+    """WMIを用いてコマンドライン引数を検査し、音声再生プロセスのみを安全にピンポイント停止する。"""
     subprocess.Popen(["powershell.exe", "-NoProfile", "-WindowStyle", "Hidden", "-c", "Get-CimInstance Win32_Process -Filter \"Name='powershell.exe'\" | Where-Object { $_.CommandLine -like '*SoundPlayer*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }"])
     if os.path.exists("mute_until.txt"): os.remove("mute_until.txt")
     return "⏹️ 音声を停止しました（話しかけてください）"
 
 def find_voicevox_host():
+    """ヘルスチェック: 複数ポート(50022/50021)へ疎通確認を行い、稼働中の音声エンジンへ自動フォールバックする。"""
     for pt in (50022, 50021):
         try:
             chk = subprocess.check_output(["curl.exe", "-s", f"http://127.0.0.1:{pt}/version"], timeout=1).decode()
@@ -186,6 +194,7 @@ def find_voicevox_host():
     return "127.0.0.1:50022"
 
 def synthesize_and_play(text, speaker_id):
+    """音声合成API連携、OS間ファイル転送、および古い一時音声ファイルの自動ローテーション削除を行う。"""
     host = find_voicevox_host()
     if not host:
         print("⚠️ VOICEVOXが見つかりません。Windows側でVOICEVOXを開いてください。")
@@ -304,6 +313,7 @@ def generate_partner_response(audio_float_16k, history, char_name, mode, backend
     return history, wav_path, format_memory_display(current_memories)
 
 def process_stream(stream_state, new_chunk, is_handsfree, history_state, char_name, mode, backend_choice):
+    """ストリーミング音声検知(VAD): RMS音量閾値と直前0.3秒プリバッファにより発話区間を抽出する。"""
     history_state = history_state or []
     if not is_handsfree or new_chunk is None:
         return stream_state, history_state, gr.skip(), gr.skip(), format_memory_display(load_memory()), "待機中（ハンズフリーOFF）"
