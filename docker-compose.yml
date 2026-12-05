@@ -1,0 +1,17 @@
+services:
+  voice-partner:
+    build: .
+    container_name: hybrid-voice-partner
+    network_mode: "host"
+    env_file:
+      - .env
+    environment:
+      - GOOGLE_APPLICATION_CREDENTIALS=/app/gcp-credentials.json
+    volumes:
+      - ./partner_memory.json:/app/partner_memory.json
+      - ./gcp-credentials.json:/app/gcp-credentials.json:ro
+      - hf_cache:/root/.cache/huggingface
+    restart: unless-stopped
+
+volumes:
+  hf_cache:

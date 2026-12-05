@@ -12,6 +12,7 @@ import gradio as gr
 import numpy as np
 from scipy import signal
 from faster_whisper import WhisperModel
+from cloud_sync import CloudMemorySync
 
 # 1. Windows側のOllama接続設定
 win_ip = subprocess.check_output(
@@ -32,12 +33,17 @@ OLLAMA_URL = f"http://{win_ip}:11434/api/chat"
 LLM_MODEL = "qwen2.5:14b"
 MEMORY_FILE = "partner_memory.json"
 
-# 2. 高速音声認識モデルのロード
+# 2.クラウド同期（Firestore）の初期化と起動時自動復元（DR・データ永続化対策）
+cloud_sync = CloudMemorySync(local_path=MEMORY_FILE)
+cloud_sync.restore_from_cloud_if_missing()
+
+
+# 4. 高速音声認識モデルのロード
 print("音声認識モデル(Whisper)を読み込み中...")
-whisper_model = WhisperModel("medium", device="cpu", compute_type="int8")
+whisper_model = WhisperModel("small", device="cpu", compute_type="int8")
 print("読み込み完了！")
 
-# 3. キャラクター設定
+# 5. キャラクター設定
 CHARACTERS = {
     "気まぐれな天才研究者（高飛車＆ユーモア系）": (
         6,
@@ -76,6 +82,8 @@ def load_memory():
 def save_memory(memories):
     with open(MEMORY_FILE, "w", encoding="utf-8") as f:
         json.dump(memories, f, ensure_ascii=False, indent=2)
+    # ローカル保存後、バックグラウンドでFirestoreへ非同期バックアップ
+    cloud_sync.sync_to_cloud_async(memories)
 
 def ask_ollama(messages, json_mode=False, use_cloud=None):
     is_cloud = (use_cloud if use_cloud is not None else (RUN_MODE == "cloud")) and bool(os.getenv("GEMINI_API_KEY", GEMINI_API_KEY))
