@@ -19,19 +19,20 @@ class CloudMemorySync:
             doc = self.db.collection(self.collection_name).document(self.doc_id).get()
             if doc.exists:
                 with open(self.local_path, "w", encoding="utf-8") as f:
-                    json.dump(doc.to_dict(), f, ensure_ascii=False, indent=2)
+                    json.dump(doc.to_dict().get("memories", []), f, ensure_ascii=False, indent=2)
                 print("[CloudSync] Firestoreから partner_memory.json を復元しました。")
         except Exception as e:
             print(f"[CloudSync] 復元スキップ（ローカルモード継続）: {e}")
 
-    def sync_to_cloud_async(self, memory_data: dict):
+    def sync_to_cloud_async(self, memory_data: list):
         """会話更新時にバックグラウンドスレッドでFirestoreへ非同期バックアップ"""
         if not self.enabled:
             return
         threading.Thread(target=self._upload, args=(memory_data,), daemon=True).start()
 
-    def _upload(self, memory_data: dict):
+    def _upload(self, memory_data: list):
         try:
-            self.db.collection(self.collection_name).document(self.doc_id).set(memory_data)
+            self.db.collection(self.collection_name).document(self.doc_id).set({"memories": memory_data})
         except Exception as e:
             print(f"[CloudSync] クラウド同期エラー（ローカル保存は完了済）: {e}")
+
