@@ -344,7 +344,7 @@ def process_stream(stream_state, new_chunk, is_handsfree, history_state, char_na
     return stream_state, history_state, gr.skip(), gr.skip(), gr.skip(), "👂 発話待ち（話しかけてください）"
 
 with gr.Blocks(title="Hybrid Voice Partner AI") as demo:
-    gr.Markdown("## ⚡ Hybrid Voice Partner AI（オンプレ＆クラウド両対応・音声対話基盤）")
+    gr.Markdown("## ⚡ Hybrid Voice Partner AI（local＆cloud両対応・音声対話基盤）")
     stream_state = gr.State(None)
     history_state = gr.State([])
     with gr.Row():
