@@ -152,6 +152,7 @@ def update_memory(user_text, ai_reply, current_memories, use_cloud=None):
         print("記憶更新スキップ:", e)
 
 def format_memory_display(memories):
+    """長期記憶リストをUI表示用の箇条書きテキストに整形する。"""
     return "\n".join([f"・{m}" for m in memories])
 
 def on_backend_change(backend_choice):
@@ -259,6 +260,7 @@ def synthesize_and_play(text, speaker_id):
         return None
 
 def generate_partner_response(audio_float_16k, history, char_name, mode, backend_choice):
+    """音声認識(Whisper)・プロンプト構築・推論・音声合成・非同期記憶更新の一連のパイプラインを実行する。"""
     current_memories = load_memory()
     history = history or []
 
