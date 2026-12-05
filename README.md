@@ -1,4 +1,4 @@
-# 🎙️ Hybrid Voice Partner AI（ローカル＆クラウド両対応・音声対話AI基盤）
+# 🎙 Hybrid Voice Partner AI（Docker＆クラウドDR対応・ハイブリッド音声対話AI基盤）
 
 日常の対話や学習支援をハンズフリー音声で行う、長期記憶機能付きのパーソナルAIシステムです。
 起動時の環境変数およびランタイム上の切り替えにより、**完全オフラインのローカル推論環境（Ollama / Qwen2.5 14B）** と **高速クラウドLLM環境（Google Gemini API / gemini-3.5-flash-lite）** をコード変更なしで切り替えられるハイブリッド構成を採用しています。
