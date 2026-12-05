@@ -3,6 +3,6 @@ __pycache__/
 *.wav
 tmp_q.json
 mute_until.txt
-local_memory.json
 partner_memory.json
 .env
+gcp-credentials.json
