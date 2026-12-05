@@ -30,7 +30,7 @@ RUN_MODE = os.getenv("RUN_MODE", "cloud" if GEMINI_API_KEY else "local").lower()
 CLOUD_MODEL = os.getenv("CLOUD_MODEL", "gemini-3.5-flash-lite")
 OLLAMA_URL = f"http://{win_ip}:11434/api/chat"
 LLM_MODEL = "qwen2.5:14b"
-MEMORY_FILE = "local_memory.json"
+MEMORY_FILE = "partner_memory.json"
 
 # 2. 高速音声認識モデルのロード
 print("音声認識モデル(Whisper)を読み込み中...")
@@ -362,7 +362,7 @@ with gr.Blocks(title="Hybrid Voice Partner AI") as demo:
             mic_stream = gr.Audio(sources=["microphone"], streaming=True, label="マイク入力（録音ボタンを押してONにする）")
             audio_output = gr.Audio(label="パートナーの声（音声ログ）", autoplay=False)
         with gr.Column(scale=1):
-            memory_box = gr.Textbox(label="🧠 パートナーの記憶（local_memory.json）", value=format_memory_display(load_memory()), lines=16, interactive=False)
+            memory_box = gr.Textbox(label="🧠 パートナーの記憶（partner_memory.json）", value=format_memory_display(load_memory()), lines=16, interactive=False)
     mic_stream.stream(fn=process_stream, inputs=[stream_state, mic_stream, handsfree_chk, history_state, char_dropdown, mode_radio, backend_radio], outputs=[stream_state, history_state, chatbot, audio_output, memory_box, status_box])
     stop_btn.click(fn=stop_voice_now, outputs=[status_box])
     restart_vv_btn.click(fn=restart_voicevox, outputs=[status_box])

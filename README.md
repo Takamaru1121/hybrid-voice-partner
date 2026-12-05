@@ -18,7 +18,7 @@
        │
        ├──────────────────────────────────────┐
        ▼ (OS間 REST API・ポート自動切替)       ▼ (非同期スレッド永続化)
-[VOICEVOX Engine (Windows ホスト)]       [local_memory.json]
+[VOICEVOX Engine (Windows ホスト)]       [partner_memory.json]
 ```
 
 ## 💻 検証環境・ハードウェアスペック
