@@ -1,8 +1,3 @@
-def stop_voice_now():
-    subprocess.Popen(["powershell.exe", "-NoProfile", "-WindowStyle", "Hidden", "-c", "Get-CimInstance Win32_Process -Filter \"Name='powershell.exe'\" | Where-Object { $_.CommandLine -like '*SoundPlayer*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }"])
-    if os.path.exists("mute_until.txt"): os.remove("mute_until.txt")
-    return "⏹️ 音声を停止しました（話しかけてください）"
-
 import os
 import re
 import json
@@ -166,6 +161,11 @@ def restart_voicevox():
     )
     subprocess.Popen(["powershell.exe", "-NoProfile", "-Command", ps_cmd])
     return "🔄 Ollama & VOICEVOX を一括再起動中...（約8〜10秒後に完全復活します）"
+
+def stop_voice_now():
+    subprocess.Popen(["powershell.exe", "-NoProfile", "-WindowStyle", "Hidden", "-c", "Get-CimInstance Win32_Process -Filter \"Name='powershell.exe'\" | Where-Object { $_.CommandLine -like '*SoundPlayer*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }"])
+    if os.path.exists("mute_until.txt"): os.remove("mute_until.txt")
+    return "⏹️ 音声を停止しました（話しかけてください）"
 
 def find_voicevox_host():
     for pt in (50022, 50021):
