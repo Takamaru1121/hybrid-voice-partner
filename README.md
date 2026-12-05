@@ -21,6 +21,13 @@
 [VOICEVOX Engine (Windows ホスト)]       [local_memory.json]
 ```
 
+## 💻 検証環境・ハードウェアスペック
+* **OS / 仮想環境**: Windows 11 / WSL2 (Ubuntu)
+* **CPU**: AMD Ryzen 7 9800X3D
+* **GPU / VRAM**: AMD Radeon RX 9070 XT（VRAM 16GB）※ローカルLLM（14B）推論に使用
+* **システムメモリ (DRAM)**: DDR5-32GB（`.wslconfig` によるWSL2メモリ上限制御を実施）
+* **ミドルウェア / ランタイム**: Python / Ollama / Faster-Whisper / VOICEVOX Engine / Gradio
+
 ## 🛠️ インフラ・運用面で工夫した点（技術的課題と解決策）
 
 ### 1. ハードウェア制約下でのキャパシティプランニングと性能チューニング
