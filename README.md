@@ -6,7 +6,7 @@
 ## 🏗 システムアーキテクチャ
 
 ```mermaid
-flowchart TD
+flowchart LR
     User(["ユーザー音声入力"]) --> UI["Gradio UI / 音声検知"]
     subgraph Docker ["Docker コンテナ (WSL2 / Ubuntu)"]
         UI --> STT["音声認識 (Faster-Whisper)"]
