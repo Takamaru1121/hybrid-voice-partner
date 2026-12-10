@@ -3,22 +3,24 @@
 日常の対話や学習支援をハンズフリー音声で行う、長期記憶機能付きのパーソナルAIシステムです。
 起動時の環境変数およびランタイム上の切り替えにより、**完全オフラインのローカル推論環境（Ollama / Qwen2.5 14B）** と **高速クラウドLLM環境（Google Gemini API / gemini-3.5-flash-lite）** をコード変更なしで切り替えられるハイブリッド構成を採用しています。
 
-## 🏗️ システムアーキテクチャ
-```text
-[音声入力 (Gradio Streaming / VAD無音検知 + プリバッファ)]
-       │
-       ▼
-[音声認識: Faster-Whisper (small / int8量子化)]
-       │
-       ▼ (長期記憶JSONを動的注入)
-[推論基盤ルーティング & オンデマンド・リソース制御]
-  ├── Local Environment : Ollama (Qwen2.5 14B)  ※GPU/VRAM集約
-  └── Cloud API           : Google Gemini API (gemini-3.5-flash-lite)
-        ※ クラウド切替時はローカル推論プロセスを自動停止しDRAMを解放
-       │
-       ├──────────────────────────────────────┐
-       ▼ (OS間 REST API・ポート自動切替)       ▼ (非同期スレッド永続化)
-[VOICEVOX Engine (Windows ホスト)]       [partner_memory.json]
+## 🏗 システムアーキテクチャ
+
+```mermaid
+flowchart TD
+    User(["ユーザー音声入力"]) --> UI["Gradio UI / 音声検知"]
+    subgraph Docker ["Docker コンテナ (WSL2 / Ubuntu)"]
+        UI --> STT["音声認識 (Faster-Whisper)"]
+        STT --> Router{"推論ルーティング & リソース制御"}
+        Router -- "ローカルモード" --> Local["Ollama (Qwen2.5 14B)"]
+        Router -- "クラウドモード (DRAM解放)" --> Cloud["Google Gemini API"]
+        Local & Cloud --> Mem[("ローカル記憶ファイル")]
+        Mem <--> Sync["非同期同期 & DR復元"]
+    end
+    Router -- "動的ゲートウェイ通信" --> TTS["VOICEVOX (Windows ホスト)"]
+    TTS --> User
+    subgraph GCP ["Google Cloud (Terraform管理)"]
+        Sync <--> FS[("Firestore (東京リージョン)")]
+    end
 ```
 
 ## 💻 検証環境・ハードウェアスペック
