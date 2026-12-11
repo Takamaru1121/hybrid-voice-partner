@@ -1,3 +1,5 @@
+import io
+import wave
 import os
 import re
 import json
@@ -30,7 +32,7 @@ GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
 RUN_MODE = os.getenv("RUN_MODE", "cloud" if GEMINI_API_KEY else "local").lower()
 CLOUD_MODEL = os.getenv("CLOUD_MODEL", "gemini-3.5-flash-lite")
 OLLAMA_URL = f"http://{win_ip}:11434/api/chat"
-LLM_MODEL = "qwen2.5:14b"
+LLM_MODEL = "qwen3:14b"
 MEMORY_FILE = "partner_memory.json"
 
 # 2.クラウド同期（Firestore）の初期化と起動時自動復元（DR・データ永続化対策）
@@ -40,7 +42,17 @@ cloud_sync.restore_from_cloud_if_missing()
 
 # 3. 高速音声認識モデルのロード
 print("音声認識モデル(Whisper)を読み込み中...")
-whisper_model = WhisperModel("small", device="cpu", compute_type="int8")
+STT_URL = f"http://{win_ip}:8080/inference"
+try:
+    requests.get(f"http://{win_ip}:8080/", timeout=1)
+    whisper_model = None
+except Exception:
+    whisper_model = WhisperModel("small", device="cpu", compute_type="int8")
+
+def _warmup():
+    try: requests.post(OLLAMA_URL, json={"model": LLM_MODEL, "messages": [{"role": "user", "content": "hi"}], "think": False, "keep_alive": -1, "options": {"num_predict": 1}}, timeout=15)
+    except Exception: pass
+threading.Thread(target=_warmup, daemon=True).start()
 print("読み込み完了！")
 
 # 5. キャラクター設定
@@ -113,14 +125,14 @@ def ask_ollama(messages, json_mode=False, use_cloud=None):
     payload = {
         "model": LLM_MODEL,
         "messages": messages,
-        "stream": False,
-        "options": {"temperature": 0.9, "num_predict": 120}
+        "stream": False, "think": False, "keep_alive": -1,
+        "options": {"temperature": 1.0, "top_p": 0.92, "repeat_penalty": 1.18, "presence_penalty": 0.6, "num_predict": 140}
     }
     if json_mode:
         payload["format"] = "json"
         payload["options"] = {"temperature": 0.2, "num_predict": 500}
     try:
-        res = requests.post(OLLAMA_URL, json=payload, timeout=30).json()
+        res = requests.post(OLLAMA_URL, json=payload, timeout=60).json()
         if "message" not in res:
             print("⚠️ Ollama応答エラー:", res)
             return "ちょっと思考が混線したわ。もう一度話しかけてくれるかしら？"
@@ -132,7 +144,7 @@ def ask_ollama(messages, json_mode=False, use_cloud=None):
 def update_memory(user_text, ai_reply, current_memories, use_cloud=None):
     """会話履歴から重要なユーザー情報を抽出し、バックグラウンドスレッドで長期記憶を更新する。"""
     prompt = f"""
-    現在の「ユーザー記憶リスト」と「直近の会話」から、今後も覚えておくべきユーザーの新情報（名前、趣味、目標、勉強内容など）があれば抽出し、最新の記憶リスト（最大15項目）を作成してください。
+    現在の「ユーザー記憶リスト」にある既存の重要なプロフィール情報（名前、性格、PC環境、趣味、目標、学習内容など）は【絶対に削除・上書きせず保持】した上で、直近の会話から今後も長期的に覚えておくべき新事実があれば追加し、最新の記憶リスト（最大20項目）を作成してください。その場限りの一時的な感情やテスト発言は記憶に入れないでください。
     必ずJSON形式（例: {{"memories": ["情報1", "情報2"]}}）で出力してください。
 
     【現在の記憶】
@@ -158,10 +170,10 @@ def format_memory_display(memories):
 def on_backend_change(backend_choice):
     """オンデマンド・リソース制御: クラウド切替時にローカル推論プロセスを自動停止してDRAMを解放する。"""
     if "クラウド" in backend_choice:
-        subprocess.Popen(["powershell.exe", "-NoProfile", "-WindowStyle", "Hidden", "-c", "Stop-Process -Name ollama,ollama_llama_server -Force -ErrorAction SilentlyContinue"])
+        if shutil.which("powershell.exe"): subprocess.Popen(["powershell.exe", "-NoProfile", "-WindowStyle", "Hidden", "-c", "Stop-Process -Name ollama,ollama_llama_server -Force -ErrorAction SilentlyContinue"])
         return "☁️ クラウド (Gemini) に切替完了（裏のローカルAIメモリを解放しました）"
     else:
-        subprocess.Popen(["powershell.exe", "-NoProfile", "-WindowStyle", "Hidden", "-c", "if (-not (Get-Process ollama -ErrorAction SilentlyContinue)) { Start-Process ollama -ArgumentList 'serve' -WindowStyle Hidden }"])
+        if shutil.which("powershell.exe"): subprocess.Popen(["powershell.exe", "-NoProfile", "-WindowStyle", "Hidden", "-c", "if (-not (Get-Process ollama -ErrorAction SilentlyContinue)) { Start-Process ollama -ArgumentList 'serve' -WindowStyle Hidden }"])
         return "🏠 ローカル (Ollama) に切替完了（ローカルAIをスタンバイしました）"
 
 def restart_voicevox():
@@ -174,25 +186,24 @@ def restart_voicevox():
         "if (-not $vv) { $vv = 'C:\\Users\\takam\\AppData\\Local\\Programs\\VOICEVOX\\VOICEVOX.exe' }; "
         "Start-Process -FilePath $vv"
     )
-    subprocess.Popen(["powershell.exe", "-NoProfile", "-Command", ps_cmd])
+    if shutil.which("powershell.exe"): subprocess.Popen(["powershell.exe", "-NoProfile", "-Command", ps_cmd])
     return "🔄 Ollama & VOICEVOX を一括再起動中...（約8〜10秒後に完全復活します）"
 
 def stop_voice_now():
     """WMIを用いてコマンドライン引数を検査し、音声再生プロセスのみを安全にピンポイント停止する。"""
-    subprocess.Popen(["powershell.exe", "-NoProfile", "-WindowStyle", "Hidden", "-c", "Get-CimInstance Win32_Process -Filter \"Name='powershell.exe'\" | Where-Object { $_.CommandLine -like '*SoundPlayer*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }"])
+    if shutil.which("powershell.exe"): subprocess.Popen(["powershell.exe", "-NoProfile", "-WindowStyle", "Hidden", "-c", "Get-CimInstance Win32_Process -Filter \"Name='powershell.exe'\" | Where-Object { $_.CommandLine -like '*SoundPlayer*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }"])
     if os.path.exists("mute_until.txt"): os.remove("mute_until.txt")
     return "⏹️ 音声を停止しました（話しかけてください）"
 
 def find_voicevox_host():
-    """ヘルスチェック: 複数ポート(50022/50021)へ疎通確認を行い、稼働中の音声エンジンへ自動フォールバックする。"""
-    for pt in (50022, 50021):
-        try:
-            chk = subprocess.check_output(["curl.exe", "-s", f"http://127.0.0.1:{pt}/version"], timeout=1).decode()
-            if chk.strip().startswith("\""):
-                return f"127.0.0.1:{pt}"
-        except Exception:
-            pass
-    return "127.0.0.1:50022"
+    for h in (win_ip, "127.0.0.1"):
+        for pt in (50022, 50021):
+            try:
+                if requests.get(f"http://{h}:{pt}/version", timeout=1).text.strip().startswith("\""):
+                    return f"{h}:{pt}"
+            except Exception:
+                pass
+    return f"{win_ip}:50022"
 
 def synthesize_and_play(text, speaker_id):
     """音声合成API連携、OS間ファイル転送、および古い一時音声ファイルの自動ローテーション削除を行う。"""
@@ -224,7 +235,7 @@ def synthesize_and_play(text, speaker_id):
     output_wav = f"reply_{int(time.time() * 1000)}.wav"
 
     try:
-        q_raw = subprocess.check_output(["curl.exe", "-s", "-X", "POST", q_url], timeout=15).decode("utf-8")
+        q_raw = requests.post(q_url, timeout=15).text
         if not q_raw.strip().startswith("{"):
             return None
         query = json.loads(q_raw)
@@ -235,25 +246,20 @@ def synthesize_and_play(text, speaker_id):
             json.dump(query, f, ensure_ascii=False)
 
         s_url = f"http://{host}/synthesis?speaker={speaker_id}"
-        subprocess.run(
-            ["curl.exe", "-s", "-H", "Content-Type: application/json", "-X", "POST", "-d", "@tmp_q.json", s_url, "--output", output_wav],
-            check=True,
-            timeout=20
-        )
+        r_wav = requests.post(s_url, json=query, timeout=20)
+        r_wav.raise_for_status()
+        with open(output_wav, "wb") as wf: wf.write(r_wav.content)
 
-        # Windows側の一時フォルダへ一意のファイル名でコピーして再生（2回目以降のロック防止）
         win_dir = "/mnt/c/Users/Public"
-        for old_f in os.listdir(win_dir):
-            if old_f.startswith("partner_voice_") and old_f.endswith(".wav"):
-                try:
-                    os.remove(os.path.join(win_dir, old_f))
-                except Exception:
-                    pass
-
-        wsl_target = f"{win_dir}/{output_wav.replace('reply_', 'partner_voice_')}"
-        win_target = f"C:\\Users\\Public\\{os.path.basename(wsl_target)}"
-        shutil.copyfile(output_wav, wsl_target)
-        subprocess.Popen(["powershell.exe", "-NoProfile", "-WindowStyle", "Hidden", "-c", f"(New-Object Media.SoundPlayer '{win_target}').PlaySync()"])
+        if os.path.exists(win_dir) and shutil.which("powershell.exe"):
+            for old_f in os.listdir(win_dir):
+                if old_f.startswith("partner_voice_") and old_f.endswith(".wav"):
+                    try: os.remove(os.path.join(win_dir, old_f))
+                    except Exception: pass
+            wsl_target = f"{win_dir}/{output_wav.replace('reply_', 'partner_voice_')}"
+            win_target = f"C:\\Users\\Public\\{os.path.basename(wsl_target)}"
+            shutil.copyfile(output_wav, wsl_target)
+            subprocess.Popen(["powershell.exe", "-NoProfile", "-WindowStyle", "Hidden", "-c", f"(New-Object Media.SoundPlayer '{win_target}').PlaySync()"])
         return output_wav
     except Exception as e:
         print("⚠️ VOICEVOX合成エラー:", e)
@@ -264,8 +270,22 @@ def generate_partner_response(audio_float_16k, history, char_name, mode, backend
     current_memories = load_memory()
     history = history or []
 
-    segments, _ = whisper_model.transcribe(audio_float_16k, language="ja", beam_size=3, initial_prompt="これは日本語の自然な会話と学習の音声です。")
-    user_text = "".join([seg.text for seg in segments]).strip()
+    if whisper_model is None:
+        b = io.BytesIO()
+        with wave.open(b, "wb") as w:
+            w.setnchannels(1); w.setsampwidth(2); w.setframerate(16000)
+            w.writeframes((np.clip(audio_float_16k, -1.0, 1.0) * 32767).astype(np.int16).tobytes())
+        b.seek(0)
+        try:
+            r_stt = requests.post(STT_URL, files={"file": ("a.wav", b, "audio/wav")}, data={"language": "ja"}, timeout=30)
+            user_text = r_stt.json().get("text", "").strip()
+            print(f"🎤 認識結果: {user_text}")
+        except Exception as e_stt:
+            print(f"⚠ STT通信エラー: {e_stt}")
+            return history, None, format_memory_display(current_memories)
+    else:
+        segments, _ = whisper_model.transcribe(audio_float_16k, language="ja", beam_size=3)
+        user_text = "".join([seg.text for seg in segments]).strip()
 
     if not user_text or len(user_text) < 2:
         return history, None, format_memory_display(current_memories)
@@ -336,7 +356,7 @@ def process_stream(stream_state, new_chunk, is_handsfree, history_state, char_na
 
     rms = float(np.sqrt(np.mean(y_float ** 2)))
     chunk_sec = len(y_float) / 16000.0
-    THRESHOLD = 0.04
+    THRESHOLD = 0.018
 
     if rms > THRESHOLD:
         stream_state["speaking"] = True
@@ -356,12 +376,12 @@ def process_stream(stream_state, new_chunk, is_handsfree, history_state, char_na
                     return stream_state, history_state, gr.skip(), gr.skip(), gr.skip(), "👂 発話待ち..."
 
                 updated_history, wav_path, mem_str = generate_partner_response(recorded_audio, history_state, char_name, mode, backend_choice)
-                return stream_state, updated_history, updated_history, wav_path, mem_str, "👂 発話待ち..."
+                return {"buffer": np.array([], dtype=np.float32), "speaking": False, "silence_sec": 0.0}, updated_history, updated_history, wav_path, mem_str, "👂 発話待ち（次の発話をどうぞ）"
 
             return stream_state, history_state, gr.skip(), gr.skip(), gr.skip(), f"🟡 沈黙検知中 ({stream_state['silence_sec']:.1f} / 0.7秒)..."
 
     stream_state["buffer"] = np.concatenate([stream_state["buffer"], y_float])[-4800:]
-    return stream_state, history_state, gr.skip(), gr.skip(), gr.skip(), "👂 発話待ち（話しかけてください）"
+    return stream_state, history_state, gr.skip(), gr.skip(), gr.skip(), f"👂 発話待ち (音量:{rms:.4f} / 閾値:{THRESHOLD})"
 
 with gr.Blocks(title="Hybrid Voice Partner AI") as demo:
     gr.Markdown("## ⚡ Hybrid Voice Partner AI（ローカル＆クラウド両対応・音声対話基盤）")
@@ -380,7 +400,7 @@ with gr.Blocks(title="Hybrid Voice Partner AI") as demo:
         with gr.Column(scale=2):
             chatbot = gr.Chatbot(label="会話ログ", height=350)
             mic_stream = gr.Audio(sources=["microphone"], streaming=True, label="マイク入力（録音ボタンを押してONにする）")
-            audio_output = gr.Audio(label="パートナーの声（音声ログ）", autoplay=False)
+            audio_output = gr.Audio(label="パートナーの声（音声ログ）", autoplay=True)
         with gr.Column(scale=1):
             memory_box = gr.Textbox(label="🧠 パートナーの記憶（partner_memory.json）", value=format_memory_display(load_memory()), lines=16, interactive=False)
     mic_stream.stream(fn=process_stream, inputs=[stream_state, mic_stream, handsfree_chk, history_state, char_dropdown, mode_radio, backend_radio], outputs=[stream_state, history_state, chatbot, audio_output, memory_box, status_box])
@@ -389,4 +409,5 @@ with gr.Blocks(title="Hybrid Voice Partner AI") as demo:
     backend_radio.change(fn=on_backend_change, inputs=[backend_radio], outputs=[status_box])
 
 
-demo.launch(server_name="0.0.0.0", inbrowser=True)
+threading.Timer(1.5, lambda: subprocess.Popen(["cmd.exe", "/c", "start", "msedge", "--app=http://localhost:7860"]) if shutil.which("cmd.exe") else None).start()
+demo.launch(server_name="0.0.0.0", inbrowser=False)

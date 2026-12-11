@@ -1,7 +1,7 @@
 # 🎙 Hybrid Voice Partner AI（Docker＆クラウドDR対応・ハイブリッド音声対話AI基盤）
 
 日常の対話や学習支援をハンズフリー音声で行う、長期記憶機能付きのパーソナルAIシステムです。
-起動時の環境変数およびランタイム上の切り替えにより、**完全オフラインのローカル推論環境（Ollama / Qwen2.5 14B）** と **高速クラウドLLM環境（Google Gemini API / gemini-3.5-flash-lite）** をコード変更なしで切り替えられるハイブリッド構成を採用しています。
+起動時の環境変数およびランタイム上の切り替えにより、**完全オフラインのローカル推論環境（Ollama / Qwen3 14B）** と **高速クラウドLLM環境（Google Gemini API / gemini-3.5-flash-lite）** をコード変更なしで切り替えられるハイブリッド構成を採用しています。
 
 ## 🏗 システムアーキテクチャ
 
@@ -11,7 +11,7 @@ flowchart LR
     subgraph Docker ["Docker コンテナ (WSL2 / Ubuntu)"]
         UI --> STT["音声認識 (Faster-Whisper)"]
         STT --> Router{"推論ルーティング & リソース制御"}
-        Router -- "ローカルモード" --> Local["Ollama (Qwen2.5 14B)"]
+        Router -- "ローカルモード" --> Local["Ollama (Qwen3 14B)"]
         Router -- "クラウドモード (DRAM解放)" --> Cloud["Google Gemini API"]
         Local & Cloud --> Mem[("ローカル記憶ファイル")]
         Mem <--> Sync["非同期同期 & DR復元"]
@@ -26,7 +26,7 @@ flowchart LR
 ## 💻 検証環境・ハードウェアスペック
 * **OS / 仮想環境**: Windows 11 / WSL2 (Ubuntu)
 * **CPU**: AMD Ryzen 7 9800X3D
-* **GPU / VRAM**: AMD Radeon RX 9070 XT（VRAM 16GB）※ローカルLLM（14B）推論に使用
+* **GPU / VRAM**: AMD Radeon RX 9070 XT（VRAM 16GB）※ローカルLLM（Qwen3 14B / 100% GPU常駐）推論に使用
 * **システムメモリ (DRAM)**: DDR5-32GB（`.wslconfig` によるWSL2メモリ上限制御を実施）
 * **ミドルウェア / ランタイム**: Python / Ollama / Faster-Whisper / VOICEVOX Engine / Gradio
 
@@ -34,7 +34,7 @@ flowchart LR
 
 ### 1. ハードウェア制約下でのキャパシティプランニングと性能チューニング
 限られたPCスペック（システムRAM＝DRAM と GPUメモリ＝VRAM のリソース配分）の中で、応答精度・レスポンス速度・システム安定性を両立させるため、実測値を基に段階的なチューニングを行いました。
-* **推論精度とVRAM活用の攻め（`4B` → `14B` への引き上げ）**：初期は軽量な `4B` モデルで応答速度を優先しましたが、長期文脈の維持に課題が生じたため、空きVRAMを最大限に活用できる `qwen2.5:14b` へ引き上げ、対話の論理性と精度を確保しました。
+* **推論精度とVRAM活用の攻め（`4B` → `14B` への引き上げ）**：初期は軽量な `4B` モデルで応答速度を優先しましたが、長期文脈の維持に課題が生じたため、空きVRAMを最大限に活用できる `qwen3:14b` へ引き上げ、対話の論理性と精度を確保しました。
 * **DRAM枯渇の解消とダウングレード判断（Whisper `medium` → `small`）**：音声認識の精度を追求して `medium` モデル（CPU推論）を稼働させた結果、WSL2のメモリ消費が肥大化しシステム全体が不安定化しました。そこで `small` モデル（`int8`量子化）へのダウングレードと `.wslconfig` によるWSL2メモリ上限設定を実施し、実用的な認識精度を保ったまま約1.7GB以上のDRAM削減と安定稼働を両立しました。
 
 ### 2. オンデマンド・リソース管理と環境分離（Twelve-Factor App 準拠）
