@@ -9,7 +9,7 @@
 flowchart LR
     User(["ユーザー音声入力"]) --> UI["Gradio UI / 音声検知"]
     subgraph Docker ["Docker コンテナ (WSL2 / Ubuntu)"]
-        UI --> STT["音声認識 (Faster-Whisper)"]
+        UI --> STT["音声認識 API連携 (ホスト分離 / フォールバック付)"]
         STT --> Router{"推論ルーティング & リソース制御"}
         Router -- "ローカルモード" --> Local["Ollama (Qwen3 14B)"]
         Router -- "クラウドモード (DRAM解放)" --> Cloud["Google Gemini API"]
@@ -26,7 +26,7 @@ flowchart LR
 ## 💻 検証環境・ハードウェアスペック
 * **OS / 仮想環境**: Windows 11 / WSL2 (Ubuntu)
 * **CPU**: AMD Ryzen 7 9800X3D
-* **GPU / VRAM**: AMD Radeon RX 9070 XT（VRAM 16GB）※ローカルLLM（Qwen3 14B / 100% GPU常駐）推論に使用
+* **GPU / VRAM**: AMD Radeon RX 9070 XT（VRAM 16GB）※ローカルLLM（Qwen3 14B / オンデマンドVRAM自動解放）推論に使用
 * **システムメモリ (DRAM)**: DDR5-32GB（`.wslconfig` によるWSL2メモリ上限制御を実施）
 * **ミドルウェア / ランタイム**: Python / Ollama / Faster-Whisper / VOICEVOX Engine / Gradio
 
