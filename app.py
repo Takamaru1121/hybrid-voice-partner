@@ -50,9 +50,9 @@ except Exception:
     whisper_model = WhisperModel("small", device="cpu", compute_type="int8")
 
 def _warmup():
-    try: requests.post(OLLAMA_URL, json={"model": LLM_MODEL, "messages": [{"role": "user", "content": "hi"}], "think": False, "keep_alive": -1, "options": {"num_predict": 1}}, timeout=15)
+    try: requests.post(OLLAMA_URL, json={"model": LLM_MODEL, "messages": [{"role": "user", "content": "hi"}], "think": False, "options": {"num_predict": 1}}, timeout=15)
     except Exception: pass
-threading.Thread(target=_warmup, daemon=True).start()
+# 自動VRAM解放を優先するため起動時ウォームアップは無効化
 print("読み込み完了！")
 
 # 5. キャラクター設定
@@ -125,7 +125,7 @@ def ask_ollama(messages, json_mode=False, use_cloud=None):
     payload = {
         "model": LLM_MODEL,
         "messages": messages,
-        "stream": False, "think": False, "keep_alive": -1,
+        "stream": False, "think": False,
         "options": {"temperature": 1.0, "top_p": 0.92, "repeat_penalty": 1.18, "presence_penalty": 0.6, "num_predict": 140}
     }
     if json_mode:
