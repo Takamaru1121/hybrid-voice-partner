@@ -30,6 +30,35 @@ flowchart LR
 * **システムメモリ (DRAM)**: DDR5-32GB（`.wslconfig` によるWSL2メモリ上限制御を実施）
 * **ミドルウェア / ランタイム**: Python / Ollama / Faster-Whisper / VOICEVOX Engine / Gradio
 
+## 📄 アーキテクチャ設計・技術検証レポート
+
+本システムと全二重版（[duplex-ego-partner](https://github.com)）のアーキテクチャ比較・キャパシティプランニング・実測データをまとめた検証レポート（自主研究まとめ）を公開しています。
+
+* **タイトル**：コンシューマー向けGPU環境におけるハイブリッド型および全二重型音声対話AI基盤の設計とキャパシティプランニング
+* **主な内容**：動的ルーティングとクラウドDR（システム1）、WebSocket即応バージインと自律的自我エンジン（システム2）、単一GPU実測比較と次期マルチGPU拡張構想
+
+👉 **[技術検証レポートPDFを読む](./docs/2026_autonomous_graduation_thesis.pdf)**
+
+## 🐳 Dockerでの起動方法（推奨）
+
+```bash
+# 1. .env と gcp-credentials.json を配置（.env.example を参照）
+# 2. コンテナのビルドとバックグラウンド起動
+docker compose up -d --build
+```
+
+## 🚀 セットアップ・起動方法（ローカル直接実行）
+```bash
+# 1. 依存パッケージのインストール
+pip install -r requirements.txt
+
+# 2. ローカルモードで起動（Ollama + VOICEVOX）
+./run.sh local
+
+# 3. クラウドモードで起動（.env に GEMINI_API_KEY を設定後）
+./run.sh cloud
+```
+
 ## 🛠️ インフラ・運用面で工夫した点（技術的課題と解決策）
 
 ### 1. ハードウェア制約下でのキャパシティプランニングと性能チューニング
@@ -63,32 +92,3 @@ flowchart LR
 
 - **宣言的なインフラ管理と再現性の確保**：Google Cloud 上のインフラリソース（Cloud Firestore API の有効化、Nativeモードの Firestore データベース作成、および `roles/datastore.user` のみを付与した最小権限サービスアカウント）は、`terraform/` ディレクトリ配下の HCL コードによって定義しています。
 - **ステートファイルと秘匿情報の適切な除外管理**：手動構築による設定ドリフト（環境差異）を防ぐとともに、`.gitignore` にて `*.tfstate` や `*.tfvars` を管理対象外とすることで、IaC運用におけるセキュリティベストプラクティスを適用しています。
-
-## 🐳 Dockerでの起動方法（推奨）
-
-```bash
-# 1. .env と gcp-credentials.json を配置（.env.example を参照）
-# 2. コンテナのビルドとバックグラウンド起動
-docker compose up -d --build
-```
-
-## 🚀 セットアップ・起動方法（ローカル直接実行）
-```bash
-# 1. 依存パッケージのインストール
-pip install -r requirements.txt
-
-# 2. ローカルモードで起動（Ollama + VOICEVOX）
-./run.sh local
-
-# 3. クラウドモードで起動（.env に GEMINI_API_KEY を設定後）
-./run.sh cloud
-```
-
-## 📄 アーキテクチャ設計・技術検証レポート
-
-本システムと全二重版（[duplex-ego-partner](https://github.com)）のアーキテクチャ比較・キャパシティプランニング・実測データをまとめた検証レポート（自主研究まとめ）を公開しています。
-
-* **タイトル**：コンシューマー向けGPU環境におけるハイブリッド型および全二重型音声対話AI基盤の設計とキャパシティプランニング
-* **主な内容**：動的ルーティングとクラウドDR（システム1）、WebSocket即応バージインと自律的自我エンジン（システム2）、単一GPU実測比較と次期マルチGPU拡張構想
-
-👉 **[技術検証レポートPDFを読む](./docs/2026_autonomous_graduation_thesis.pdf)**
