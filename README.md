@@ -84,11 +84,11 @@ pip install -r requirements.txt
 ./run.sh cloud
 ```
 
-## 📄 技術論文・設計ドキュメント（自主卒業研究論文）
+## 📄 アーキテクチャ設計・技術検証レポート
 
-本システムと全二重版（[duplex-ego-partner](https://github.com)）のアーキテクチャ比較・キャパシティプランニング・実測データをまとめた技術論文を公開しています。
+本システムと全二重版（[duplex-ego-partner](https://github.com)）のアーキテクチャ比較・キャパシティプランニング・実測データをまとめた検証レポート（自主研究まとめ）を公開しています。
 
 * **タイトル**：コンシューマー向けGPU環境におけるハイブリッド型および全二重型音声対話AI基盤の設計とキャパシティプランニング
 * **主な内容**：動的ルーティングとクラウドDR（システム1）、WebSocket即応バージインと自律的自我エンジン（システム2）、単一GPU実測比較と次期マルチGPU拡張構想
 
-👉 **[論文PDFを読む（全5ページ）](./docs/2026_autonomous_graduation_thesis.pdf)**
+👉 **[技術検証レポートPDFを読む（全5ページ）](./docs/2026_autonomous_graduation_thesis.pdf)**
