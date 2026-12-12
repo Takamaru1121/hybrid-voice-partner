@@ -47,13 +47,15 @@ flowchart LR
 
 ## 🐳 起動・デプロイ方法
 
+### Dockerでの起動（推奨）
+
 ```bash
 # 1. .env と gcp-credentials.json を配置（.env.example を参照）
 # 2. コンテナのビルドとバックグラウンド起動
 docker compose up -d --build
 ```
 
-## 🚀 セットアップ・起動方法（ローカル直接実行）
+### ローカル直接実行（開発・デバッグ用）
 ```bash
 # 1. 依存パッケージのインストール
 pip install -r requirements.txt
