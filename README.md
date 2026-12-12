@@ -91,4 +91,4 @@ pip install -r requirements.txt
 * **タイトル**：コンシューマー向けGPU環境におけるハイブリッド型および全二重型音声対話AI基盤の設計とキャパシティプランニング
 * **主な内容**：動的ルーティングとクラウドDR（システム1）、WebSocket即応バージインと自律的自我エンジン（システム2）、単一GPU実測比較と次期マルチGPU拡張構想
 
-👉 **[技術検証レポートPDFを読む（全5ページ）](./docs/2026_autonomous_graduation_thesis.pdf)**
+👉 **[技術検証レポートPDFを読む](./docs/2026_autonomous_graduation_thesis.pdf)**
