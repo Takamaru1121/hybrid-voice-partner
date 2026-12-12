@@ -170,6 +170,10 @@ def format_memory_display(memories):
 def on_backend_change(backend_choice):
     """オンデマンド・リソース制御: クラウド切替時にローカル推論プロセスを自動停止してDRAMを解放する。"""
     if "クラウド" in backend_choice:
+        try:
+            requests.post(f"http://{win_ip}:11434/api/generate", json={"model": LLM_MODEL, "keep_alive": 0}, timeout=2)
+        except Exception:
+            pass
         if shutil.which("powershell.exe"): subprocess.Popen(["powershell.exe", "-NoProfile", "-WindowStyle", "Hidden", "-c", "Stop-Process -Name ollama,ollama_llama_server -Force -ErrorAction SilentlyContinue"])
         return "☁️ クラウド (Gemini) に切替完了（裏のローカルAIメモリを解放しました）"
     else:
