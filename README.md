@@ -3,11 +3,13 @@
 日常の対話や学習支援をハンズフリー音声で行う、長期記憶機能付きのパーソナルAIシステムです。
 起動時の環境変数およびランタイム上の切り替えにより、**完全オフラインのローカル推論環境（Ollama / Qwen3 14B）** と **高速クラウドLLM環境（Google Gemini API / gemini-3.5-flash-lite）** をコード変更なしで切り替えられるハイブリッド構成を採用しています。
 
+
 ## 💡 技術ハイライト（3行まとめ）
 
 - **ハイブリッド推論＆資源制御**：ローカルLLM（`Qwen3 14B`）と `Gemini API` をランタイムで動的切替し、クラウド移行時はVRAMを即時解放。音声認識のホストAPI分離によりWSL2のDRAM消費を **5.6GB → 1.6GB（約71%削減）** に最適化。
 - **クラウドDR（災害復旧）設計**：長期記憶（JSON）を Google Cloud Firestore（東京リージョン）へ非同期同期し、ローカルファイル欠損時は起動時に自動復元するフォールトトレランスを実装。
 - **Infrastructure as Code (Terraform)**：Firestore DBおよび最小権限IAMサービスアカウント（`roles/datastore.user`）を HCL でコード化し、環境再現性を担保。
+
 
 ## 🏗 システムアーキテクチャ
 
@@ -29,12 +31,14 @@ flowchart LR
     end
 ```
 
+
 ## 💻 検証環境・技術スタック
 * **OS / 仮想環境**: Windows 11 / WSL2 (Ubuntu)
 * **CPU**: AMD Ryzen 7 9800X3D
 * **GPU / VRAM**: AMD Radeon RX 9070 XT（VRAM 16GB）※ローカルLLM（Qwen3 14B / オンデマンドVRAM自動解放）推論に使用
 * **システムメモリ (DRAM)**: DDR5-32GB（`.wslconfig` によるWSL2メモリ上限制御を実施）
 * **ミドルウェア / ランタイム**: Python / Ollama / Faster-Whisper / VOICEVOX Engine / Gradio
+
 
 ## 📄 アーキテクチャ設計・技術検証レポート
 
@@ -44,6 +48,7 @@ flowchart LR
 * **主な内容**：動的ルーティングとクラウドDR（システム1）、WebSocket即応バージインと自律的自我エンジン（システム2）、単一GPU実測比較と次期マルチGPU拡張構想
 
 👉 **[技術検証レポートPDFを読む](./docs/2026_autonomous_graduation_thesis.pdf)**
+
 
 ## 🐳 起動・デプロイ方法
 
@@ -66,6 +71,7 @@ pip install -r requirements.txt
 # 3. クラウドモードで起動（.env に GEMINI_API_KEY を設定後）
 ./run.sh cloud
 ```
+
 
 ## 🛠️ インフラ・運用面で工夫した点（技術的課題と解決策）
 
