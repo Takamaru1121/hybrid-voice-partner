@@ -29,7 +29,7 @@ flowchart LR
     end
 ```
 
-## 💻 検証環境・ハードウェアスペック
+## 💻 検証環境・技術スタック
 * **OS / 仮想環境**: Windows 11 / WSL2 (Ubuntu)
 * **CPU**: AMD Ryzen 7 9800X3D
 * **GPU / VRAM**: AMD Radeon RX 9070 XT（VRAM 16GB）※ローカルLLM（Qwen3 14B / オンデマンドVRAM自動解放）推論に使用
@@ -45,7 +45,7 @@ flowchart LR
 
 👉 **[技術検証レポートPDFを読む](./docs/2026_autonomous_graduation_thesis.pdf)**
 
-## 🐳 Dockerでの起動方法（推奨）
+## 🐳 起動・デプロイ方法
 
 ```bash
 # 1. .env と gcp-credentials.json を配置（.env.example を参照）
