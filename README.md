@@ -100,3 +100,14 @@ pip install -r requirements.txt
 # 3. クラウドモードで起動（.env に GEMINI_API_KEY を設定後）
 ./run.sh cloud
 ```
+
+---
+
+## 🚧 次期拡張設計（v4 Architecture Specification）
+単一GPU（16GB VRAM / ROCm）制約下での業務利用・機密コード解析を見据えた拡張設計を策定しました。
+
+- **データ機密度別クラウド/ローカル境界**：非機密な音声対話は Gemini API（DR時のみ `Qwen3:14B`）、機密コード・エラーログ解析（`coding` モード）は外部送信を遮断して完全ローカル閉域の `Qwen4-35B-A3B` で推論。
+- **排他コンテナホットスワップ ＆ サイレント解析UI**：Docker SDK による推論コンテナの排他制御（VRAM解放）と、TTSバイパス・CLS防止固定枠UI（Markdown + ワンクリックCopy）を採用。
+- **Human-in-the-Loop（提案特化）**：自動実行による破壊的変更を防ぐため、AIは原因解析と修正コードの提示（Read-Only）までに限定。
+
+📄 **詳細仕様設計書**：[docs/architecture-spec-v4.md](docs/architecture-spec-v4.md)
