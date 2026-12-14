@@ -36,7 +36,7 @@ flowchart LR
 | 設計項目 | 🎙️ 音声対話モード (`mode: "voice"`) | 💻 サイレント・コード解析モード (`mode: "coding"`) |
 | :--- | :--- | :--- |
 | **扱うデータの機密度** | **非機密データ**（日常会話、一般的な技術調査、最新情報の壁打ち） | **機密・業務データ**（社外秘ソースコード、本番エラーログ、構成ファイル） |
-| **推論バックエンド構成** | **プライマリ**：Google Gemini API（クラウド）<br>**DR予備**：`Qwen3:14B`（`ollama-qwen3`） | **完全ローカル閉域**：`Qwen4-35B-A3B-ja-clean`（`llama-qwen4`）<br>※外部API（Gemini）への通信はシステム側で遮断 |
+| **推論バックエンド構成** | **手動切替（2択）**：<br>① **クラウド**：Google Gemini API（GPU消費0MB）<br>② **ローカル**：`Qwen3:14B`（`ollama-qwen3` / オフライン・DR兼用） | **完全ローカル閉域**：`Qwen4-35B-A3B-ja-clean`（`llama-qwen4`）<br>※外部API（Gemini）への通信はシステム側で遮断 |
 | **推論設定（Reasoning）** | 思考モード OFF（初回応答時間 TTFT 最優先） | 思考モード ON（スタックトレース・設計推論精度を優先） |
 | **音声合成（TTS / VOICEVOX）** | **有効（ON）**：句読点単位のストリーミング発話 | **無効（OFF / バイパス）**：完全無音・集中力維持・VRAM 節約 |
 | **VRAM 予算配分（16GB枠）** | Gemini稼働時は **VRAM 0MB（省電力・静音）**<br>DR発動時のみ `Qwen3:14B`（約 10GB）＋ TTS（約 3GB） | `Qwen4-35B-A3B`（約 12.1GB）＋ Q8 KV キャッシュ（約 2GB）＝ **計 14.1GB 以内**（`ollama-qwen3` は停止=0MB） |
@@ -44,7 +44,7 @@ flowchart LR
 ## 4. サブシステム詳細設計
 
 ### 4.1 機密度別ルーティング ＆ 動的ホットスワップ制御
-* **クラウド／ローカル境界の強制**：`voice` モード時は Gemini API を優先利用してローカル GPU を温存し、API レート制限やネットワーク断が発生した際のみ `ollama-qwen3` を自動起動して災害復旧（DR）を行う。一方、`coding` モード選択時は **Gemini API へのフォールバックを禁止**し、必ずローカル閉域の `llama-qwen4` のみへルーティングする。
+* **クラウド／ローカル境界の強制**：`voice` モード時は Gemini API を優先利用してローカル GPU を温存し、UI上の手動スイッチにより「クラウド（Gemini API）」と「ローカル（`ollama-qwen3`）」を明示的に切り替えられる（意図しないAPI課金や勝手なコンテナ起動を防止しつつ、障害時の手動DR退避にも対応）。一方、`coding` モード選択時は **Gemini API へのフォールバックを禁止**し、必ずローカル閉域の `llama-qwen4` のみへルーティングする。
 * **Docker SDK による排他制御**：`voice-app` に `/var/run/docker.sock` をマウントし、`ollama-qwen3` と `llama-qwen4` が同時に起動して 16GB VRAM で OOM を起こす事態を排他停止（`stop(timeout=5)`）で確実に防止する。
 
 ### 4.2 `llama-server`（ROCm / RDNA 4）最適化パラメータ仕様
