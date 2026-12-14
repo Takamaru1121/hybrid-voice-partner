@@ -31,7 +31,8 @@ if os.path.exists(".env"):
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
 RUN_MODE = os.getenv("RUN_MODE", "cloud" if GEMINI_API_KEY else "local").lower()
 CLOUD_MODEL = os.getenv("CLOUD_MODEL", "gemini-3.5-flash-lite")
-OLLAMA_URL = f"http://{win_ip}:11434/api/chat"
+OLLAMA_HOST = os.getenv("OLLAMA_HOST", win_ip)
+OLLAMA_URL = f"http://{OLLAMA_HOST}:11434/api/chat"
 LLM_MODEL = "qwen3:14b"
 MEMORY_FILE = "partner_memory.json"
 
@@ -103,8 +104,10 @@ def ask_ollama(messages, json_mode=False, use_cloud=None):
     """推論ルーター: 選択モードに応じてCloud(Gemini API)またはLocal(Ollama)へリクエストを振り分ける。"""
     is_cloud = (use_cloud if use_cloud is not None else (RUN_MODE == "cloud")) and bool(os.getenv("GEMINI_API_KEY", GEMINI_API_KEY))
     if is_cloud:
-        host_g = "https://" + "generativelanguage." + "googleapis.com"
-        url = host_g + "/v1beta/models/" + CLOUD_MODEL + ":generateContent?key=" + GEMINI_API_KEY.strip()
+        k = GEMINI_API_KEY.strip()
+        m = CLOUD_MODEL.strip()
+        base = ("https://" + "aiplatform." + "googleapis.com" + "/v1beta1/publishers/google/models/") if k.startswith("AQ.") else ("https://" + "generativelanguage." + "googleapis.com" + "/v1beta/models/")
+        url = base + m + ":generateContent?key=" + k
         sys_txt, contents = "", []
         for m in messages:
             if m["role"] == "system": sys_txt += m["content"] + "\n"
@@ -200,6 +203,9 @@ def stop_voice_now():
     return "⏹️ 音声を停止しました（話しかけてください）"
 
 def find_voicevox_host():
+    env_vv = os.getenv("VOICEVOX_URL", "").strip()
+    if env_vv:
+        return env_vv.replace("http://", "").replace("https://", "").rstrip("/")
     for h in (win_ip, "127.0.0.1"):
         for pt in (50023, 50022, 50021):
             try:
