@@ -18,11 +18,11 @@
 graph TD
     User[ユーザー / Web UI<br>CLS防止・固定枠UI + ワンクリックCopy] -->|入力 / モード切替| App[1. voice-app<br>UI + データ境界ルーター / FastAPI + Docker SDK]
 
-    subgraph クラウド・ハイブリッド領域（非機密対話）
+    subgraph CloudZone ["クラウド・ハイブリッド領域 (非機密対話)"]
         Gemini[Google Gemini API + Firestore DR<br>Voice通常時：最新知識・GPU消費0MB]
     end
 
-    subgraph 完全ローカル閉域ゾーン（16GB VRAM 排他制御）
+    subgraph LocalZone ["完全ローカル閉域ゾーン (16GB VRAM 排他制御)"]
         Ollama[2. ollama-qwen3<br>Qwen3:14B Dense / 思考OFF<br>API障害時ローカル音声DR]
         Llama[3. llama-qwen4<br>Qwen4-35B-A3B MoE / 思考ON<br>Coding専用：外部送信ゼロ・高速解析]
     end
