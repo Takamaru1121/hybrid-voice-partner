@@ -201,7 +201,7 @@ def stop_voice_now():
 
 def find_voicevox_host():
     for h in (win_ip, "127.0.0.1"):
-        for pt in (50022, 50021):
+        for pt in (50023, 50022, 50021):
             try:
                 if requests.get(f"http://{h}:{pt}/version", timeout=1).text.strip().startswith("\""):
                     return f"{h}:{pt}"
