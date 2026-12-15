@@ -33,6 +33,7 @@ flowchart LR
 * **OS / 仮想環境**: Windows 11 / WSL2 (Ubuntu)
 * **CPU**: AMD Ryzen 7 9800X3D
 * **GPU / VRAM**: AMD Radeon RX 9070 XT（VRAM 16GB）※ローカルLLM（Qwen3 14B / オンデマンドVRAM自動解放）推論に使用
+- **音声前処理**: AMD Noise Suppression（ハードウェアAIノイキャン）＋ Browser Audio Stream
 * **システムメモリ (DRAM)**: DDR5-32GB（`.wslconfig` によるWSL2メモリ上限制御を実施）
 * **ミドルウェア / ランタイム**: Python / Ollama / Faster-Whisper / VOICEVOX Engine / Gradio
 
