@@ -48,7 +48,7 @@ try:
     requests.get(f"http://{win_ip}:8080/", timeout=1)
     whisper_model = None
 except Exception:
-    whisper_model = WhisperModel("small", device="cpu", compute_type="int8")
+    whisper_model = WhisperModel("medium", device="cpu", compute_type="int8")
 
 def _warmup():
     try: requests.post(OLLAMA_URL, json={"model": LLM_MODEL, "messages": [{"role": "user", "content": "hi"}], "think": False, "options": {"num_predict": 1}}, timeout=15)
@@ -100,49 +100,57 @@ def save_memory(memories):
     # ローカル保存後、バックグラウンドでFirestoreへ非同期バックアップ
     cloud_sync.sync_to_cloud_async(memories)
 
-def ask_ollama(messages, json_mode=False, use_cloud=None):
-    """推論ルーター: 選択モードに応じてCloud(Gemini API)またはLocal(Ollama)へリクエストを振り分ける。"""
-    is_cloud = (use_cloud if use_cloud is not None else (RUN_MODE == "cloud")) and bool(os.getenv("GEMINI_API_KEY", GEMINI_API_KEY))
-    if is_cloud:
-        k = GEMINI_API_KEY.strip()
-        m = CLOUD_MODEL.strip()
-        base = ("https://" + "aiplatform." + "googleapis.com" + "/v1beta1/publishers/google/models/") if k.startswith("AQ.") else ("https://" + "generativelanguage." + "googleapis.com" + "/v1beta/models/")
-        url = base + m + ":generateContent?key=" + k
+
+def get_gcp_vertex_info():
+    cred_path = os.getenv("GOOGLE_APPLICATION_CREDENTIALS", "/app/gcp-credentials.json")
+    if os.path.exists(cred_path):
+        from google.oauth2 import service_account
+        from google.auth.transport.requests import Request
+        sc = "https:" + chr(47)*2 + "www.googleapis.com" + chr(47) + "auth" + chr(47) + "cloud-platform"
+        creds = service_account.Credentials.from_service_account_file(cred_path, scopes=[sc])
+        creds.refresh(Request())
+        return creds.token, creds.project_id
+    return None, None
+
+def ask_ollama(messages, use_cloud=False):
+    if use_cloud:
+        key_val = GEMINI_API_KEY.strip()
+        model_val = CLOUD_MODEL.strip()
+        s = chr(47)
+        url = "https:" + s*2 + "generativelanguage" + ".googleapis.com" + s + "v1beta" + s + "models" + s + model_val + ":generateContent?key=" + key_val
         sys_txt, contents = "", []
         for m in messages:
-            if m["role"] == "system": sys_txt += m["content"] + "\n"
-            else: contents.append({"role": "user" if m["role"] == "user" else "model", "parts": [{"text": m["content"]}]})
-        pl = {"contents": contents, "generationConfig": {"temperature": 0.2 if json_mode else 0.85, "maxOutputTokens": 400}}
-        if sys_txt: pl["systemInstruction"] = {"parts": [{"text": sys_txt.strip()}]}
-        if json_mode: pl["generationConfig"]["responseMimeType"] = "application/json"
+            if m["role"] == "system":
+                sys_txt += m["content"] + "\n"
+            else:
+                role = "user" if m["role"] == "user" else "model"
+                contents.append({"role": role, "parts": [{"text": m["content"]}]})
+        payload = {"contents": contents}
+        if sys_txt.strip():
+            payload["systemInstruction"] = {"parts": [{"text": sys_txt.strip()}]}
         try:
-            r_json = requests.post(url, json=pl, timeout=20).json()
-            if "candidates" not in r_json:
-                print("⚠️ Gemini API詳細エラー:", r_json)
-                return "APIの応答にエラーが出たみたい。ターミナルの詳細を確認してね。"
-            return r_json["candidates"][0]["content"]["parts"][0]["text"]
+            r = requests.post(url, json=payload, timeout=20)
+            if r.status_code == 200:
+                return r.json()["candidates"][0]["content"]["parts"][0]["text"]
+            print(f"⚠️ Gemini API詳細エラー: {r.status_code} {r.text}")
+            return "APIの応答にエラーが出たみたい。ターミナルの詳細を確認してね。"
         except Exception as e:
-            print("⚠️ Gemini通信エラー:", e)
+            print(f"⚠️ Gemini通信エラー: {e}")
             return "クラウドAIとの通信で混線したみたい。もう一度話しかけてくれる？"
-
-    payload = {
-        "model": LLM_MODEL,
-        "messages": messages,
-        "stream": False, "think": False,
-        "options": {"temperature": 1.0, "top_p": 0.92, "repeat_penalty": 1.18, "presence_penalty": 0.6, "num_predict": 140}
-    }
-    if json_mode:
-        payload["format"] = "json"
-        payload["options"] = {"temperature": 0.2, "num_predict": 500}
-    try:
-        res = requests.post(OLLAMA_URL, json=payload, timeout=60).json()
-        if "message" not in res:
-            print("⚠️ Ollama応答エラー:", res)
-            return "ちょっと思考が混線したわ。もう一度話しかけてくれるかしら？"
-        return res["message"]["content"]
-    except Exception as e:
-        print("⚠️ Ollama通信エラー:", e)
-        return "Windows側のOllamaと繋がらないみたい。起動しているか確認してちょうだい。"
+    else:
+        payload = {
+            "model": LOCAL_MODEL,
+            "messages": messages,
+            "stream": False,
+            "options": {"temperature": 0.7, "num_predict": 512}
+        }
+        try:
+            r = requests.post(OLLAMA_URL, json=payload, timeout=30)
+            r.raise_for_status()
+            return r.json()["message"]["content"]
+        except Exception as e:
+            print(f"⚠️ Ollama通信エラー: {e}")
+            return "ローカルAIが応答しないみたい。Ollamaが起動しているか確認してね。"
 
 def update_memory(user_text, ai_reply, current_memories, use_cloud=None):
     """会話履歴から重要なユーザー情報を抽出し、バックグラウンドスレッドで長期記憶を更新する。"""
@@ -294,7 +302,7 @@ def generate_partner_response(audio_float_16k, history, char_name, mode, backend
             print(f"⚠ STT通信エラー: {e_stt}")
             return history, None, format_memory_display(current_memories)
     else:
-        segments, _ = whisper_model.transcribe(audio_float_16k, language="ja", beam_size=3)
+        segments, _ = whisper_model.transcribe(audio_float_16k, language="ja", beam_size=3, vad_filter=True, condition_on_previous_text=False, initial_prompt="こんにちは。AIパートナーとの自然な日本語の会話です。")
         user_text = "".join([seg.text for seg in segments]).strip()
 
     if not user_text or len(user_text) < 2:

@@ -4,3 +4,4 @@ scipy
 requests
 faster-whisper
 google-cloud-firestore
+google-auth
