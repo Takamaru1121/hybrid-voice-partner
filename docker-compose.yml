@@ -2,7 +2,7 @@ services:
   voicevox:
     image: voicevox/voicevox_engine:cpu-latest
     container_name: voicevox-engine
-    restart: unless-stopped
+    restart: "no"
     healthcheck:
       test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/127.0.0.1/50021'"]
       interval: 5s
@@ -33,7 +33,7 @@ services:
       - ./partner_memory.json:/app/partner_memory.json
       - ./gcp-credentials.json:/app/gcp-credentials.json:ro
       - hf_cache:/root/.cache/huggingface
-    restart: unless-stopped
+    restart: "no"
 
 volumes:
   hf_cache:

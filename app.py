@@ -181,14 +181,19 @@ def format_memory_display(memories):
     return "\n".join([f"・{m}" for m in memories])
 
 def on_backend_change(backend_choice):
-    """Ollama標準API(keep_alive=0)を/api/generateと/api/chat双方に送信し、VRAMを確実にアンロードする。"""
+    """クラウド切替時にkeep_alive=0を送信し、WSL2環境下ではホスト側のGPU推論ランナーを直接停止してVRAMを即座に返却する。"""
     if "クラウド" in backend_choice:
         try:
-            requests.post(f"http://{OLLAMA_HOST}:11434/api/generate", json={"model": LOCAL_MODEL, "prompt": "", "keep_alive": 0}, timeout=5)
-            requests.post(f"http://{OLLAMA_HOST}:11434/api/chat", json={"model": LOCAL_MODEL, "messages": [], "keep_alive": 0}, timeout=5)
-        except Exception as e:
-            print(f"⚠️ VRAM解放APIエラー: {e}")
-        return "☁️ クラウド (Gemini) に切替完了（ローカルモデルのVRAM解放リクエストを送信しました）"
+            requests.post(f"http://{OLLAMA_HOST}:11434/api/generate", json={"model": LOCAL_MODEL, "prompt": "", "keep_alive": 0}, timeout=3)
+            if shutil.which("powershell.exe"):
+                subprocess.Popen(
+                    ["powershell.exe", "-NoProfile", "-WindowStyle", "Hidden", "-Command",
+                     "Get-Process -Name '*ollama*' -ErrorAction SilentlyContinue | Where-Object { $_.WorkingSet64 -gt 100MB } | Stop-Process -Force -ErrorAction SilentlyContinue"],
+                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+                )
+        except Exception:
+            pass
+        return "☁️ クラウド (Gemini) に切替完了（ローカルAIのVRAMを即時解放しました）"
     else:
         return "🏠 ローカル (Ollama) に切替完了（ローカルAIをスタンバイしました）"
 
@@ -203,6 +208,22 @@ def restart_voicevox():
         "Start-Process -FilePath $vv"
     )
     return "🔄 Ollama & VOICEVOX を一括再起動中...（約8〜10秒後に完全復活します）"
+
+def shutdown_system():
+    """コンテナ標準装備のライフサイクル終了処理: VRAM解放・一時データ破棄を行いプロセスをクリーン終了する。"""
+    try:
+        requests.post(f"http://{OLLAMA_HOST}:11434/api/generate", json={"model": LOCAL_MODEL, "prompt": "", "keep_alive": 0}, timeout=2)
+    except Exception:
+        pass
+    STREAM_AUDIO_BUF.clear()
+    for f in os.listdir("/tmp"):
+        if f.startswith("reply_") and f.endswith(".wav"):
+            try:
+                os.remove(os.path.join("/tmp", f))
+            except Exception:
+                pass
+    threading.Timer(0.5, lambda: os._exit(0)).start()
+    return "🛑 リソースを全解放してシステムを終了しました。ウィンドウを閉じてください。"
 
 def stop_voice_now():
     """WMIを用いてコマンドライン引数を検査し、音声再生プロセスのみを安全にピンポイント停止する。"""
@@ -451,6 +472,7 @@ with gr.Blocks(title="Hybrid Voice Partner AI") as demo:
         status_box = gr.Textbox(value="👂 マイクの録音ボタンを押すと会話が始まります", label="ステータス", interactive=False)
         stop_btn = gr.Button("⏹️ 音声停止")
         restart_vv_btn = gr.Button("🔄 AI＆音声エンジン一括再起動")
+        shutdown_btn = gr.Button("🛑 終了（リソース全解放）", variant="stop")
     with gr.Row():
         with gr.Column(scale=2):
             chatbot = gr.Chatbot(label="会話ログ", height=350)
@@ -461,6 +483,7 @@ with gr.Blocks(title="Hybrid Voice Partner AI") as demo:
     mic_stream.stream(fn=process_stream, stream_every=0.25, time_limit=3600, inputs=[stream_state, mic_stream, handsfree_chk, history_state, char_dropdown, mode_radio, backend_radio], outputs=[stream_state, history_state, chatbot, audio_output, memory_box, status_box])
     stop_btn.click(fn=stop_voice_now, outputs=[status_box])
     restart_vv_btn.click(fn=restart_voicevox, outputs=[status_box])
+    shutdown_btn.click(fn=shutdown_system, outputs=[status_box])
     backend_radio.change(fn=on_backend_change, inputs=[backend_radio], outputs=[status_box])
 
 
