@@ -1,3 +1,4 @@
+import gc
 from scipy.io import wavfile
 import io
 import wave
@@ -181,53 +182,41 @@ def format_memory_display(memories):
     return "\n".join([f"・{m}" for m in memories])
 
 def on_backend_change(backend_choice):
-    """クラウド切替時にkeep_alive=0を送信し、WSL2環境下ではホスト側のGPU推論ランナーを直接停止してVRAMを即座に返却する。"""
+    """OS非依存のOllama標準API(keep_alive=0)により、クラウド切替時にVRAMを即時アンロードする。"""
     if "クラウド" in backend_choice:
         try:
             requests.post(f"http://{OLLAMA_HOST}:11434/api/generate", json={"model": LOCAL_MODEL, "prompt": "", "keep_alive": 0}, timeout=3)
-            if shutil.which("powershell.exe"):
-                subprocess.Popen(
-                    ["powershell.exe", "-NoProfile", "-WindowStyle", "Hidden", "-Command",
-                     "Get-Process -Name '*ollama*' -ErrorAction SilentlyContinue | Where-Object { $_.WorkingSet64 -gt 100MB } | Stop-Process -Force -ErrorAction SilentlyContinue"],
-                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
-                )
+            requests.post(f"http://{OLLAMA_HOST}:11434/api/chat", json={"model": LOCAL_MODEL, "messages": [], "keep_alive": 0}, timeout=3)
         except Exception:
             pass
-        return "☁️ クラウド (Gemini) に切替完了（ローカルAIのVRAMを即時解放しました）"
+        return "☁️ クラウド (Gemini) に切替完了（ローカルモデルのVRAMを即時解放しました）"
     else:
         return "🏠 ローカル (Ollama) に切替完了（ローカルAIをスタンバイしました）"
 
 def restart_voicevox():
-    """セルフヒーリング: ハングしたローカルAI・音声エンジンをクリーンアップし自動再起動する。"""
-    ps_cmd = (
-        "Stop-Process -Name ollama,ollama_llama_server,VOICEVOX,run -Force -ErrorAction SilentlyContinue; "
-        "Start-Sleep -Seconds 2; "
-        "Start-Process -FilePath ollama -ArgumentList 'serve' -WindowStyle Hidden; "
-        "$vv = Get-ChildItem -Path $env:LOCALAPPDATA,'C:\\Program Files' -Filter VOICEVOX.exe -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty FullName; "
-        "if (-not $vv) { $vv = 'C:\\Users\\takam\\AppData\\Local\\Programs\\VOICEVOX\\VOICEVOX.exe' }; "
-        "Start-Process -FilePath $vv"
-    )
-    return "🔄 Ollama & VOICEVOX を一括再起動中...（約8〜10秒後に完全復活します）"
+    """コンテナ分離型VOICEVOXおよびOllamaエンドポイントのヘルスチェック・再接続確認を行う。"""
+    vv_host = find_voicevox_host()
+    vv_ok = False
+    try:
+        vv_ok = requests.get(f"http://{vv_host}/version", timeout=2).status_code == 200
+    except Exception:
+        pass
+    return f"🔄 疎通確認完了: VOICEVOX({'OK' if vv_ok else '待機中'}) / LLM({CLOUD_MODEL} & {LOCAL_MODEL})"
 
 def shutdown_system():
-    """コンテナ標準装備のライフサイクル終了処理: VRAM解放・一時データ破棄を行いプロセスをクリーン終了する。"""
+    """コンテナ標準装備のライフサイクル終了処理: VRAM解放・メモリバッファ破棄を行いクリーン終了する。"""
     try:
         requests.post(f"http://{OLLAMA_HOST}:11434/api/generate", json={"model": LOCAL_MODEL, "prompt": "", "keep_alive": 0}, timeout=2)
+        requests.post(f"http://{OLLAMA_HOST}:11434/api/chat", json={"model": LOCAL_MODEL, "messages": [], "keep_alive": 0}, timeout=2)
     except Exception:
         pass
     STREAM_AUDIO_BUF.clear()
-    for f in os.listdir("/tmp"):
-        if f.startswith("reply_") and f.endswith(".wav"):
-            try:
-                os.remove(os.path.join("/tmp", f))
-            except Exception:
-                pass
+    gc.collect()
     threading.Timer(0.5, lambda: os._exit(0)).start()
     return "🛑 リソースを全解放してシステムを終了しました。ウィンドウを閉じてください。"
 
 def stop_voice_now():
-    """WMIを用いてコマンドライン引数を検査し、音声再生プロセスのみを安全にピンポイント停止する。"""
-    if os.path.exists("mute_until.txt"): os.remove("mute_until.txt")
+    """音声再生状態をリセットする。"""
     return "⏹️ 音声を停止しました（話しかけてください）"
 
 def find_voicevox_host():
@@ -237,34 +226,14 @@ def find_voicevox_host():
     return "voicevox:50021"
 
 def synthesize_and_play(text, speaker_id):
-    """音声合成API連携、OS間ファイル転送、および古い一時音声ファイルの自動ローテーション削除を行う。"""
+    """音声合成API連携を行い、ディスクI/Oなしでメモリ上のNumPy配列(sr, ndarray)を直接返す。"""
     host = find_voicevox_host()
-    if not host:
-        print("⚠️ VOICEVOXが見つかりません。Windows側でVOICEVOXを開いてください。")
+    clean_text = text.replace("\n", " ").strip()[:200]
+    if not clean_text:
         return None
 
-    # エンジン負荷＆クラッシュ防止のため1文・75文字以内に最適化
-    clean_text = text.replace("\n", " ").strip()
-    short_reply = clean_text[:200]
-
-    enc_text = urllib.parse.quote(short_reply)
+    enc_text = urllib.parse.quote(clean_text)
     q_url = f"http://{host}/audio_query?text={enc_text}&speaker={speaker_id}"
-    old_wavs = sorted([f for f in os.listdir(".") if f.startswith("reply_") and f.endswith(".wav")])
-    for old_w in old_wavs[:-3]:
-        try: os.remove(old_w)
-        except Exception: pass
-    # 古い音声ファイルを自動削除（再生中の最新2件のみ保護）
-    for d, prefix in [(".", "reply_"), ("/mnt/c/Users/Public", "partner_voice_")]:
-        try:
-            files = sorted([f for f in os.listdir(d) if f.startswith(prefix) and f.endswith(".wav")])
-            for old_f in files[:-2]:
-                try: os.remove(os.path.join(d, old_f))
-                except Exception: pass
-        except Exception:
-            pass
-
-    output_wav = f"/tmp/reply_{int(time.time() * 1000)}.wav"
-
     try:
         q_raw = requests.post(q_url, timeout=15).text
         if not q_raw.strip().startswith("{"):
@@ -272,9 +241,6 @@ def synthesize_and_play(text, speaker_id):
         query = json.loads(q_raw)
         query["intonationScale"] = 1.35
         query["speedScale"] = 1.10
-
-        with open("tmp_q.json", "w", encoding="utf-8") as f:
-            json.dump(query, f, ensure_ascii=False)
 
         s_url = f"http://{host}/synthesis?speaker={speaker_id}"
         r_wav = requests.post(s_url, json=query, timeout=20)
