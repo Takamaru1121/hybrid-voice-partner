@@ -24,11 +24,12 @@ LOCAL_MODEL = os.getenv("LOCAL_MODEL", "qwen3:14b").strip()
 STT_URL = os.getenv("STT_URL", "").strip()
 
 if os.path.exists(".env"):
-    for line in open(".env", encoding="utf-8"):
-        line = line.strip()
-        if line and not line.startswith("#") and "=" in line:
-            k, v = line.split("=", 1)
-            os.environ.setdefault(k.strip(), v.strip().strip("\"\x27"))
+    with open(".env", encoding="utf-8") as f_env:
+        for line in f_env:
+            line = line.strip()
+            if line and not line.startswith("#") and "=" in line:
+                k, v = line.split("=", 1)
+                os.environ.setdefault(k.strip(), v.strip().strip("\"\x27"))
 
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
 RUN_MODE = os.getenv("RUN_MODE", "cloud" if GEMINI_API_KEY else "local").lower()
@@ -155,7 +156,7 @@ def ask_ollama(messages, use_cloud=False, json_mode=False):
             print(f"⚠️ Ollama通信エラー: {e}")
             return "ローカルAIが応答しないみたい。Ollamaが起動しているか確認してね。"
 
-def update_memory(user_text, ai_reply, current_memories, use_cloud=None):
+def update_memory(user_text, ai_reply, current_memories, use_cloud=False):
     """会話履歴から重要なユーザー情報を抽出し、バックグラウンドスレッドで長期記憶を更新する。"""
     prompt = f"""
     現在の「ユーザー記憶リスト」にある既存の重要なプロフィール情報（名前、性格、PC環境、趣味、目標、学習内容など）は【絶対に削除・上書きせず保持】した上で、直近の会話から今後も長期的に覚えておくべき新事実があれば追加し、最新の記憶リスト（最大20項目）を作成してください。その場限りの一時的な感情やテスト発言は記憶に入れないでください。
@@ -169,7 +170,7 @@ def update_memory(user_text, ai_reply, current_memories, use_cloud=None):
     AI: {ai_reply}
     """
     try:
-        raw = ask_ollama([{"role": "user", "content": prompt}], json_mode=True, use_cloud=use_cloud)
+        raw = ask_ollama([{"role": "user", "content": prompt}], json_mode=True, use_cloud=bool(use_cloud))
         data = json.loads(raw)
         new_memories = data.get("memories", current_memories)
         if isinstance(new_memories, list) and len(new_memories) > 0:
@@ -182,16 +183,28 @@ def format_memory_display(memories):
     return "\n".join([f"・{m}" for m in memories])
 
 def on_backend_change(backend_choice):
-    """OS非依存のOllama標準API(keep_alive=0)により、クラウド切替時にVRAMを即時アンロードする。"""
+    """ラジオボタン切替時にフラグファイルを出力し、ホスト側のOllamaプロセスをオンデマンドで起動・完全停止する。"""
+    flag_path = "flag_dir/ollama_control.flag"
     if "クラウド" in backend_choice:
         try:
-            requests.post(f"http://{OLLAMA_HOST}:11434/api/generate", json={"model": LOCAL_MODEL, "prompt": "", "keep_alive": 0}, timeout=3)
-            requests.post(f"http://{OLLAMA_HOST}:11434/api/chat", json={"model": LOCAL_MODEL, "messages": [], "keep_alive": 0}, timeout=3)
+            requests.post(f"http://{OLLAMA_HOST}:11434/api/generate", json={"model": LOCAL_MODEL, "prompt": "", "keep_alive": 0}, timeout=2)
+            requests.post(f"http://{OLLAMA_HOST}:11434/api/chat", json={"model": LOCAL_MODEL, "messages": [], "keep_alive": 0}, timeout=2)
         except Exception:
             pass
-        return "☁️ クラウド (Gemini) に切替完了（ローカルモデルのVRAMを即時解放しました）"
+        try:
+            with open(flag_path, "w", encoding="utf-8") as f:
+                f.write("STOP")
+        except Exception:
+            pass
+        return "☁️ クラウド (Gemini) に切替完了（Ollamaを完全停止しリソースを解放しました）"
     else:
-        return "🏠 ローカル (Ollama) に切替完了（ローカルAIをスタンバイしました）"
+        try:
+            with open(flag_path, "w", encoding="utf-8") as f:
+                f.write("START")
+        except Exception:
+            pass
+        return "🏠 ローカル (Ollama) に切替中（Ollamaエンジンを自動起動しています...数秒お待ちください）"
+
 
 def restart_voicevox():
     """コンテナ分離型VOICEVOXおよびOllamaエンドポイントのヘルスチェック・再接続確認を行う。"""
@@ -257,6 +270,9 @@ def generate_partner_response(audio_float_16k, history, char_name, mode, backend
     history = history or []
 
     if whisper_model is None:
+        if not STT_URL:
+            print("⚠️ Whisper未ロードかつSTT_URL未設定のため認識をスキップします")
+            return history, None, format_memory_display(current_memories)
         b = io.BytesIO()
         with wave.open(b, "wb") as w:
             w.setnchannels(1); w.setsampwidth(2); w.setframerate(16000)
@@ -358,6 +374,8 @@ def process_stream(stream_state, new_chunk, is_handsfree, history_state, char_na
         new_aud = WORKER_STATE["audio"] if WORKER_STATE["audio"] is not None else gr.skip()
         new_mem = WORKER_STATE["memory"] if WORKER_STATE["memory"] is not None else gr.skip()
         WORKER_STATE["audio"] = None
+        WORKER_STATE["history"] = None
+        WORKER_STATE["memory"] = None
         return {"speaking": False, "silence_sec": 0.0}, new_hist, new_hist, new_aud, new_mem, "🔊 応答完了（次の発話をどうぞ）"
 
     # 2. バックグラウンド推論中またはクールダウン中は即座にリターンして接続を維持
@@ -427,7 +445,7 @@ def process_stream(stream_state, new_chunk, is_handsfree, history_state, char_na
 
 with gr.Blocks(title="Hybrid Voice Partner AI") as demo:
     gr.Markdown("## ⚡ Hybrid Voice Partner AI（ローカル＆クラウド両対応・音声対話基盤）")
-    stream_state = gr.State(None)
+    stream_state = gr.State({"speaking": False, "silence_sec": 0.0})
     history_state = gr.State([])
     with gr.Row():
         char_dropdown = gr.Dropdown(choices=list(CHARACTERS.keys()), value=list(CHARACTERS.keys())[0], label="🎭 パートナー選択")
