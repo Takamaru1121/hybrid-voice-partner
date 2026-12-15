@@ -113,6 +113,14 @@ pip install -r requirements.txt
 
 ---
 
+### ✅ 環境再現性・可搬性（Portability & Reproducibility）の検証実績
+
+第三者の環境やクラウド環境へ展開しても同一の挙動を再現できるよう、以下の標準化と検証を実施済みです。
+
+- **依存関係・ベースイメージの厳密固定**：`Dockerfile` のベースイメージ（`python:3.11.11-slim`）および `requirements.txt` の全パッケージバージョン（`==` 指定）をロックし、ビルド時期や環境差異による破壊的変更を排除。
+- **コンテナ起動順制御とヘルスチェック**：`docker-compose.yml` に音声合成エンジン（`voicevox`）のヘルスチェックを定義し、`service_healthy` 確認後にメインアプリを起動する依存関係制御を実装。
+- **クリーンビルド（`--no-cache`）疎通検証済み**：ビルドキャッシュを一切使わないゼロ状態からの再構築・コンテナ起動（約12秒でHealthy到達）およびWebUIへの `HTTP 200 OK` 応答を実機検証済み。
+
 ## 🚧 次期拡張設計（v4 Architecture Specification）
 単一GPU（16GB VRAM / ROCm）制約下での業務利用・機密コード解析を見据えた拡張設計を策定しました。
 
