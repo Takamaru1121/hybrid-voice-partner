@@ -24,4 +24,4 @@ terraform.rc
 .venv/
 .venv/
 flag_dir/
-.venv
+.venv/
