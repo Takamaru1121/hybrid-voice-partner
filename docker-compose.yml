@@ -22,7 +22,7 @@ services:
       - .env
     environment:
       - VOICEVOX_URL=http://voicevox:50021
-      - OLLAMA_HOST=host.docker.internal
+      - OLLAMA_HOST=${OLLAMA_HOST:-host.docker.internal}
       - GOOGLE_APPLICATION_CREDENTIALS=/app/gcp-credentials.json
     dns:
       - 8.8.8.8
