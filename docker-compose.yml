@@ -12,6 +12,7 @@ services:
   voice-partner:
     build: .
     container_name: hybrid-voice-partner
+    command: ["python", "-u", "app.py"]
     depends_on:
       voicevox:
         condition: service_healthy

@@ -1,3 +1,4 @@
+from scipy.io import wavfile
 import io
 import wave
 import os
@@ -16,9 +17,10 @@ from scipy import signal
 from faster_whisper import WhisperModel
 from cloud_sync import CloudMemorySync
 
-# 1. Windows側のOllama接続設定
-    "ip route show | grep -i default | awk '{ print $3}'", shell=True
-).decode().strip()
+# 1. 接続設定・モデル定義
+OLLAMA_HOST = os.getenv("OLLAMA_HOST", "host.docker.internal").strip()
+LOCAL_MODEL = os.getenv("LOCAL_MODEL", "qwen3:14b").strip()
+STT_URL = os.getenv("STT_URL", "").strip()
 
 if os.path.exists(".env"):
     for line in open(".env", encoding="utf-8"):
@@ -42,9 +44,10 @@ cloud_sync.restore_from_cloud_if_missing()
 # 3. 高速音声認識モデルのロード
 print("音声認識モデル(Whisper)を読み込み中...")
 try:
-    whisper_model = None
-except Exception:
     whisper_model = WhisperModel("medium", device="cpu", compute_type="int8")
+except Exception as e:
+    print(f"⚠️ Whisperロードエラー: {e}")
+    whisper_model = None
 
 def _warmup():
     try: requests.post(OLLAMA_URL, json={"model": LLM_MODEL, "messages": [{"role": "user", "content": "hi"}], "think": False, "options": {"num_predict": 1}}, timeout=15)
@@ -108,7 +111,7 @@ def get_gcp_vertex_info():
         return creds.token, creds.project_id
     return None, None
 
-def ask_ollama(messages, use_cloud=False):
+def ask_ollama(messages, use_cloud=False, json_mode=False):
     if use_cloud:
         key_val = GEMINI_API_KEY.strip()
         model_val = CLOUD_MODEL.strip()
@@ -122,6 +125,8 @@ def ask_ollama(messages, use_cloud=False):
                 role = "user" if m["role"] == "user" else "model"
                 contents.append({"role": role, "parts": [{"text": m["content"]}]})
         payload = {"contents": contents}
+        if json_mode:
+            payload["generationConfig"] = {"responseMimeType": "application/json"}
         if sys_txt.strip():
             payload["systemInstruction"] = {"parts": [{"text": sys_txt.strip()}]}
         try:
@@ -136,6 +141,7 @@ def ask_ollama(messages, use_cloud=False):
     else:
         payload = {
             "model": LOCAL_MODEL,
+            **({"format": "json"} if json_mode else {}),
             "messages": messages,
             "stream": False,
             "options": {"temperature": 0.7, "num_predict": 512}
@@ -178,6 +184,7 @@ def on_backend_change(backend_choice):
     """オンデマンド・リソース制御: クラウド切替時にローカル推論プロセスを自動停止してDRAMを解放する。"""
     if "クラウド" in backend_choice:
         try:
+            pass
         except Exception:
             pass
         return "☁️ クラウド (Gemini) に切替完了（裏のローカルAIメモリを解放しました）"
@@ -202,15 +209,10 @@ def stop_voice_now():
     return "⏹️ 音声を停止しました（話しかけてください）"
 
 def find_voicevox_host():
-    env_vv = os.getenv("VOICEVOX_URL", "").strip()
+    env_vv = os.getenv("VOICEVOX_URL", "http://voicevox:50021").strip()
     if env_vv:
         return env_vv.replace("http://", "").replace("https://", "").rstrip("/")
-        for pt in (50023, 50022, 50021):
-            try:
-                if requests.get(f"http://{h}:{pt}/version", timeout=1).text.strip().startswith("\""):
-                    return f"{h}:{pt}"
-            except Exception:
-                pass
+    return "voicevox:50021"
 
 def synthesize_and_play(text, speaker_id):
     """音声合成API連携、OS間ファイル転送、および古い一時音声ファイルの自動ローテーション削除を行う。"""
@@ -255,9 +257,8 @@ def synthesize_and_play(text, speaker_id):
         s_url = f"http://{host}/synthesis?speaker={speaker_id}"
         r_wav = requests.post(s_url, json=query, timeout=20)
         r_wav.raise_for_status()
-        with open(output_wav, "wb") as wf: wf.write(r_wav.content)
-
-        return output_wav
+        sr_out, wav_np = wavfile.read(io.BytesIO(r_wav.content))
+        return (sr_out, wav_np)
     except Exception as e:
         print("⚠️ VOICEVOX合成エラー:", e)
         return None
@@ -332,11 +333,54 @@ def generate_partner_response(audio_float_16k, history, char_name, mode, backend
     return history, wav_path, format_memory_display(current_memories)
 
 STREAM_AUDIO_BUF = []
+WORKER_STATE = {
+    "busy": False,
+    "done": False,
+    "history": None,
+    "audio": None,
+    "memory": None,
+    "cooldown_until": 0.0
+}
+
+def _bg_partner_worker(recorded_audio, history_snapshot, char_name, mode, backend_choice):
+    global WORKER_STATE
+    try:
+        updated_history, wav_data, mem_str = generate_partner_response(
+            recorded_audio, history_snapshot, char_name, mode, backend_choice
+        )
+        WORKER_STATE["history"] = updated_history
+        WORKER_STATE["audio"] = wav_data
+        WORKER_STATE["memory"] = mem_str
+    except Exception as e:
+        print(f"⚠️ バックグラウンド推論エラー: {e}")
+    finally:
+        WORKER_STATE["cooldown_until"] = time.time() + 1.5
+        WORKER_STATE["done"] = True
+        WORKER_STATE["busy"] = False
 
 def process_stream(stream_state, new_chunk, is_handsfree, history_state, char_name, mode, backend_choice):
-    """ストリーミング音声検知(VAD): サーバー側メモリバッファで通信負荷とOOMを防止し連続会話を実現する。"""
-    global STREAM_AUDIO_BUF
+    """非同期ワーカー分離型VAD: 推論中も即座に制御を返し、Gradioの接続切断(connection lost)を完全に防止する。"""
+    global STREAM_AUDIO_BUF, WORKER_STATE
     history_state = history_state or []
+
+    # 1. バックグラウンド推論が完了していたら結果をUIへ反映
+    if WORKER_STATE["done"]:
+        WORKER_STATE["done"] = False
+        new_hist = WORKER_STATE["history"] if WORKER_STATE["history"] is not None else history_state
+        new_aud = WORKER_STATE["audio"] if WORKER_STATE["audio"] is not None else gr.skip()
+        new_mem = WORKER_STATE["memory"] if WORKER_STATE["memory"] is not None else gr.skip()
+        WORKER_STATE["audio"] = None
+        return {"speaking": False, "silence_sec": 0.0}, new_hist, new_hist, new_aud, new_mem, "🔊 応答完了（次の発話をどうぞ）"
+
+    # 2. バックグラウンド推論中またはクールダウン中は即座にリターンして接続を維持
+    if WORKER_STATE["busy"]:
+        STREAM_AUDIO_BUF.clear()
+        return stream_state, history_state, gr.skip(), gr.skip(), gr.skip(), "🧠 パートナーが考え中..."
+
+    if time.time() < WORKER_STATE.get("cooldown_until", 0.0):
+        STREAM_AUDIO_BUF.clear()
+        return stream_state, history_state, gr.skip(), gr.skip(), gr.skip(), "🔊 パートナー応答中..."
+
     if not is_handsfree or new_chunk is None:
         return stream_state, history_state, gr.skip(), gr.skip(), format_memory_display(load_memory()), "待機中（ハンズフリーOFF）"
 
@@ -352,11 +396,7 @@ def process_stream(stream_state, new_chunk, is_handsfree, history_state, char_na
         y_float = signal.resample(y_float, num_samples).astype(np.float32)
 
     if not isinstance(stream_state, dict):
-        stream_state = {"speaking": False, "silence_sec": 0.0, "cooldown_until": 0.0}
-
-    if time.time() < stream_state.get("cooldown_until", 0.0):
-        STREAM_AUDIO_BUF.clear()
-        return stream_state, history_state, gr.skip(), gr.skip(), gr.skip(), "🔊 パートナー応答中..."
+        stream_state = {"speaking": False, "silence_sec": 0.0}
 
     rms = float(np.sqrt(np.mean(y_float ** 2)))
     chunk_sec = len(y_float) / 16000.0
@@ -375,14 +415,20 @@ def process_stream(stream_state, new_chunk, is_handsfree, history_state, char_na
             if stream_state["silence_sec"] >= 0.7:
                 recorded_audio = np.concatenate(STREAM_AUDIO_BUF) if STREAM_AUDIO_BUF else np.array([], dtype=np.float32)
                 STREAM_AUDIO_BUF.clear()
-                reset_state = {"speaking": False, "silence_sec": 0.0, "cooldown_until": 0.0}
+                reset_state = {"speaking": False, "silence_sec": 0.0}
 
                 if len(recorded_audio) < 16000 * 0.5:
                     return reset_state, history_state, gr.skip(), gr.skip(), gr.skip(), "👂 発話待ち..."
 
-                updated_history, wav_path, mem_str = generate_partner_response(recorded_audio, history_state, char_name, mode, backend_choice)
-                next_state = {"speaking": False, "silence_sec": 0.0, "cooldown_until": time.time() + 1.5}
-                return next_state, updated_history, updated_history, (wav_path if wav_path else gr.skip()), mem_str, "👂 発話待ち（次の発話をどうぞ）"
+                # 重い推論・音声合成は別スレッドへ投げ、ストリーミング受信は即座に返す
+                WORKER_STATE["busy"] = True
+                WORKER_STATE["done"] = False
+                threading.Thread(
+                    target=_bg_partner_worker,
+                    args=(recorded_audio, list(history_state), char_name, mode, backend_choice),
+                    daemon=True
+                ).start()
+                return reset_state, history_state, gr.skip(), gr.skip(), gr.skip(), "🧠 パートナーが考え中..."
 
             return stream_state, history_state, gr.skip(), gr.skip(), gr.skip(), f"🟡 沈黙検知中 ({stream_state['silence_sec']:.1f} / 0.7秒)..."
 
@@ -390,7 +436,6 @@ def process_stream(stream_state, new_chunk, is_handsfree, history_state, char_na
     if len(STREAM_AUDIO_BUF) > 3:
         STREAM_AUDIO_BUF = STREAM_AUDIO_BUF[-3:]
     return stream_state, history_state, gr.skip(), gr.skip(), gr.skip(), f"👂 発話待ち (音量:{rms:.4f} / 閾値:{THRESHOLD})"
-
 
 with gr.Blocks(title="Hybrid Voice Partner AI") as demo:
     gr.Markdown("## ⚡ Hybrid Voice Partner AI（ローカル＆クラウド両対応・音声対話基盤）")
