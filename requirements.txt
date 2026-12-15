@@ -1,7 +1,7 @@
-gradio
-numpy
-scipy
-requests
-faster-whisper
-google-cloud-firestore
-google-auth
+faster-whisper==1.2.1
+google-auth==2.63.6
+google-cloud-firestore==2.34.3
+gradio==6.33.0
+numpy==2.4.6
+requests==2.34.2
+scipy==1.17.1
