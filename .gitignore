@@ -22,3 +22,4 @@ override.tf.json
 .terraformrc
 terraform.rc
 .venv/
+.venv/
