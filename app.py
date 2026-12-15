@@ -181,13 +181,14 @@ def format_memory_display(memories):
     return "\n".join([f"・{m}" for m in memories])
 
 def on_backend_change(backend_choice):
-    """オンデマンド・リソース制御: クラウド切替時にローカル推論プロセスを自動停止してDRAMを解放する。"""
+    """OS非依存のOllama標準API(keep_alive=0)により、クラウド切替時にVRAMを即時アンロードする。"""
     if "クラウド" in backend_choice:
         try:
-            pass
+            unload_url = f"http://{OLLAMA_HOST}:11434/api/generate"
+            requests.post(unload_url, json={"model": LOCAL_MODEL, "keep_alive": 0}, timeout=3)
         except Exception:
             pass
-        return "☁️ クラウド (Gemini) に切替完了（裏のローカルAIメモリを解放しました）"
+        return "☁️ クラウド (Gemini) に切替完了（ローカルモデルのVRAMを即時解放しました）"
     else:
         return "🏠 ローカル (Ollama) に切替完了（ローカルAIをスタンバイしました）"
 
