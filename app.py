@@ -44,12 +44,15 @@ cloud_sync.restore_from_cloud_if_missing()
 
 
 # 3. 高速音声認識モデルのロード
-print("音声認識モデル(Whisper)を読み込み中...")
-try:
-    whisper_model = WhisperModel("medium", device="cpu", compute_type="int8")
-except Exception as e:
-    print(f"⚠️ Whisperロードエラー: {e}")
-    whisper_model = None
+whisper_model = None
+if STT_URL:
+    print(f"🌐 外部STT API ({STT_URL}) を優先使用します（コンテナ内DRAM節約モード）")
+else:
+    print("音声認識モデル(Whisper)を読み込み中...")
+    try:
+        whisper_model = WhisperModel("small", device="cpu", compute_type="int8")
+    except Exception as e:
+        print(f"⚠️ Whisperロードエラー: {e}")
 
 def _warmup():
     try: requests.post(OLLAMA_URL, json={"model": LLM_MODEL, "messages": [{"role": "user", "content": "hi"}], "think": False, "options": {"num_predict": 1}}, timeout=15)
