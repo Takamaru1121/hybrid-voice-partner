@@ -27,7 +27,7 @@ services:
       - 8.8.8.8
       - 1.1.1.1
     extra_hosts:
-      - "host.docker.internal:172.21.224.1"
+      - "host.docker.internal:host-gateway"
     volumes:
       - ./partner_memory.json:/app/partner_memory.json
       - ./gcp-credentials.json:/app/gcp-credentials.json:ro

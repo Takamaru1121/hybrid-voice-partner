@@ -17,7 +17,6 @@ from faster_whisper import WhisperModel
 from cloud_sync import CloudMemorySync
 
 # 1. Windows側のOllama接続設定
-win_ip = subprocess.check_output(
     "ip route show | grep -i default | awk '{ print $3}'", shell=True
 ).decode().strip()
 
@@ -31,7 +30,6 @@ if os.path.exists(".env"):
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
 RUN_MODE = os.getenv("RUN_MODE", "cloud" if GEMINI_API_KEY else "local").lower()
 CLOUD_MODEL = os.getenv("CLOUD_MODEL", "gemini-3.5-flash-lite")
-OLLAMA_HOST = os.getenv("OLLAMA_HOST", win_ip)
 OLLAMA_URL = f"http://{OLLAMA_HOST}:11434/api/chat"
 LLM_MODEL = "qwen3:14b"
 MEMORY_FILE = "partner_memory.json"
@@ -43,9 +41,7 @@ cloud_sync.restore_from_cloud_if_missing()
 
 # 3. 高速音声認識モデルのロード
 print("音声認識モデル(Whisper)を読み込み中...")
-STT_URL = f"http://{win_ip}:8080/inference"
 try:
-    requests.get(f"http://{win_ip}:8080/", timeout=1)
     whisper_model = None
 except Exception:
     whisper_model = WhisperModel("medium", device="cpu", compute_type="int8")
@@ -182,13 +178,10 @@ def on_backend_change(backend_choice):
     """オンデマンド・リソース制御: クラウド切替時にローカル推論プロセスを自動停止してDRAMを解放する。"""
     if "クラウド" in backend_choice:
         try:
-            requests.post(f"http://{win_ip}:11434/api/generate", json={"model": LLM_MODEL, "keep_alive": 0}, timeout=2)
         except Exception:
             pass
-        if shutil.which("powershell.exe"): subprocess.Popen(["powershell.exe", "-NoProfile", "-WindowStyle", "Hidden", "-c", "Stop-Process -Name ollama,ollama_llama_server -Force -ErrorAction SilentlyContinue"])
         return "☁️ クラウド (Gemini) に切替完了（裏のローカルAIメモリを解放しました）"
     else:
-        if shutil.which("powershell.exe"): subprocess.Popen(["powershell.exe", "-NoProfile", "-WindowStyle", "Hidden", "-c", "if (-not (Get-Process ollama -ErrorAction SilentlyContinue)) { Start-Process ollama -ArgumentList 'serve' -WindowStyle Hidden }"])
         return "🏠 ローカル (Ollama) に切替完了（ローカルAIをスタンバイしました）"
 
 def restart_voicevox():
@@ -201,12 +194,10 @@ def restart_voicevox():
         "if (-not $vv) { $vv = 'C:\\Users\\takam\\AppData\\Local\\Programs\\VOICEVOX\\VOICEVOX.exe' }; "
         "Start-Process -FilePath $vv"
     )
-    if shutil.which("powershell.exe"): subprocess.Popen(["powershell.exe", "-NoProfile", "-Command", ps_cmd])
     return "🔄 Ollama & VOICEVOX を一括再起動中...（約8〜10秒後に完全復活します）"
 
 def stop_voice_now():
     """WMIを用いてコマンドライン引数を検査し、音声再生プロセスのみを安全にピンポイント停止する。"""
-    if shutil.which("powershell.exe"): subprocess.Popen(["powershell.exe", "-NoProfile", "-WindowStyle", "Hidden", "-c", "Get-CimInstance Win32_Process -Filter \"Name='powershell.exe'\" | Where-Object { $_.CommandLine -like '*SoundPlayer*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }"])
     if os.path.exists("mute_until.txt"): os.remove("mute_until.txt")
     return "⏹️ 音声を停止しました（話しかけてください）"
 
@@ -214,14 +205,12 @@ def find_voicevox_host():
     env_vv = os.getenv("VOICEVOX_URL", "").strip()
     if env_vv:
         return env_vv.replace("http://", "").replace("https://", "").rstrip("/")
-    for h in (win_ip, "127.0.0.1"):
         for pt in (50023, 50022, 50021):
             try:
                 if requests.get(f"http://{h}:{pt}/version", timeout=1).text.strip().startswith("\""):
                     return f"{h}:{pt}"
             except Exception:
                 pass
-    return f"{win_ip}:50022"
 
 def synthesize_and_play(text, speaker_id):
     """音声合成API連携、OS間ファイル転送、および古い一時音声ファイルの自動ローテーション削除を行う。"""
@@ -268,16 +257,6 @@ def synthesize_and_play(text, speaker_id):
         r_wav.raise_for_status()
         with open(output_wav, "wb") as wf: wf.write(r_wav.content)
 
-        win_dir = "/mnt/c/Users/Public"
-        if os.path.exists(win_dir) and shutil.which("powershell.exe"):
-            for old_f in os.listdir(win_dir):
-                if old_f.startswith("partner_voice_") and old_f.endswith(".wav"):
-                    try: os.remove(os.path.join(win_dir, old_f))
-                    except Exception: pass
-            wsl_target = f"{win_dir}/{output_wav.replace('reply_', 'partner_voice_')}"
-            win_target = f"C:\\Users\\Public\\{os.path.basename(wsl_target)}"
-            shutil.copyfile(output_wav, wsl_target)
-            subprocess.Popen(["powershell.exe", "-NoProfile", "-WindowStyle", "Hidden", "-c", f"(New-Object Media.SoundPlayer '{win_target}').PlaySync()"])
         return output_wav
     except Exception as e:
         print("⚠️ VOICEVOX合成エラー:", e)
@@ -439,5 +418,4 @@ with gr.Blocks(title="Hybrid Voice Partner AI") as demo:
     backend_radio.change(fn=on_backend_change, inputs=[backend_radio], outputs=[status_box])
 
 
-threading.Timer(1.5, lambda: subprocess.Popen(["cmd.exe", "/c", "start", "msedge", "--app=http://localhost:7860"]) if shutil.which("cmd.exe") else None).start()
 demo.launch(server_name="0.0.0.0", inbrowser=False)
