@@ -250,7 +250,7 @@ def synthesize_and_play(text, speaker_id):
         except Exception:
             pass
 
-    output_wav = f"reply_{int(time.time() * 1000)}.wav"
+    output_wav = f"/tmp/reply_{int(time.time() * 1000)}.wav"
 
     try:
         q_raw = requests.post(q_url, timeout=15).text
@@ -302,7 +302,7 @@ def generate_partner_response(audio_float_16k, history, char_name, mode, backend
             print(f"⚠ STT通信エラー: {e_stt}")
             return history, None, format_memory_display(current_memories)
     else:
-        segments, _ = whisper_model.transcribe(audio_float_16k, language="ja", beam_size=3, vad_filter=True, condition_on_previous_text=False, initial_prompt="こんにちは。AIパートナーとの自然な日本語の会話です。")
+        segments, _ = whisper_model.transcribe(audio_float_16k, language="ja", beam_size=3, condition_on_previous_text=False, initial_prompt="こんにちは。AIパートナーとの自然な日本語の会話です。")
         user_text = "".join([seg.text for seg in segments]).strip()
 
     if not user_text or len(user_text) < 2:
@@ -352,8 +352,11 @@ def generate_partner_response(audio_float_16k, history, char_name, mode, backend
 
     return history, wav_path, format_memory_display(current_memories)
 
+STREAM_AUDIO_BUF = []
+
 def process_stream(stream_state, new_chunk, is_handsfree, history_state, char_name, mode, backend_choice):
-    """ストリーミング音声検知(VAD): RMS音量閾値と直前0.3秒プリバッファにより発話区間を抽出する。"""
+    """ストリーミング音声検知(VAD): サーバー側メモリバッファで通信負荷とOOMを防止し連続会話を実現する。"""
+    global STREAM_AUDIO_BUF
     history_state = history_state or []
     if not is_handsfree or new_chunk is None:
         return stream_state, history_state, gr.skip(), gr.skip(), format_memory_display(load_memory()), "待機中（ハンズフリーOFF）"
@@ -369,8 +372,12 @@ def process_stream(stream_state, new_chunk, is_handsfree, history_state, char_na
         num_samples = int(len(y_float) * 16000 / sr)
         y_float = signal.resample(y_float, num_samples).astype(np.float32)
 
-    if stream_state is None:
-        stream_state = {"buffer": np.array([], dtype=np.float32), "speaking": False, "silence_sec": 0.0}
+    if not isinstance(stream_state, dict):
+        stream_state = {"speaking": False, "silence_sec": 0.0, "cooldown_until": 0.0}
+
+    if time.time() < stream_state.get("cooldown_until", 0.0):
+        STREAM_AUDIO_BUF.clear()
+        return stream_state, history_state, gr.skip(), gr.skip(), gr.skip(), "🔊 パートナー応答中..."
 
     rms = float(np.sqrt(np.mean(y_float ** 2)))
     chunk_sec = len(y_float) / 16000.0
@@ -379,27 +386,32 @@ def process_stream(stream_state, new_chunk, is_handsfree, history_state, char_na
     if rms > THRESHOLD:
         stream_state["speaking"] = True
         stream_state["silence_sec"] = 0.0
-        stream_state["buffer"] = np.concatenate([stream_state["buffer"], y_float])
+        STREAM_AUDIO_BUF.append(y_float)
         return stream_state, history_state, gr.skip(), gr.skip(), gr.skip(), "🟢 聞き取り中...（話し続けてください）"
     else:
         if stream_state["speaking"]:
             stream_state["silence_sec"] += chunk_sec
-            stream_state["buffer"] = np.concatenate([stream_state["buffer"], y_float])
+            STREAM_AUDIO_BUF.append(y_float)
 
             if stream_state["silence_sec"] >= 0.7:
-                recorded_audio = stream_state["buffer"]
-                stream_state = {"buffer": np.array([], dtype=np.float32), "speaking": False, "silence_sec": 0.0}
+                recorded_audio = np.concatenate(STREAM_AUDIO_BUF) if STREAM_AUDIO_BUF else np.array([], dtype=np.float32)
+                STREAM_AUDIO_BUF.clear()
+                reset_state = {"speaking": False, "silence_sec": 0.0, "cooldown_until": 0.0}
 
                 if len(recorded_audio) < 16000 * 0.5:
-                    return stream_state, history_state, gr.skip(), gr.skip(), gr.skip(), "👂 発話待ち..."
+                    return reset_state, history_state, gr.skip(), gr.skip(), gr.skip(), "👂 発話待ち..."
 
                 updated_history, wav_path, mem_str = generate_partner_response(recorded_audio, history_state, char_name, mode, backend_choice)
-                return {"buffer": np.array([], dtype=np.float32), "speaking": False, "silence_sec": 0.0}, updated_history, updated_history, wav_path, mem_str, "👂 発話待ち（次の発話をどうぞ）"
+                next_state = {"speaking": False, "silence_sec": 0.0, "cooldown_until": time.time() + 1.5}
+                return next_state, updated_history, updated_history, (wav_path if wav_path else gr.skip()), mem_str, "👂 発話待ち（次の発話をどうぞ）"
 
             return stream_state, history_state, gr.skip(), gr.skip(), gr.skip(), f"🟡 沈黙検知中 ({stream_state['silence_sec']:.1f} / 0.7秒)..."
 
-    stream_state["buffer"] = np.concatenate([stream_state["buffer"], y_float])[-4800:]
+    STREAM_AUDIO_BUF.append(y_float)
+    if len(STREAM_AUDIO_BUF) > 3:
+        STREAM_AUDIO_BUF = STREAM_AUDIO_BUF[-3:]
     return stream_state, history_state, gr.skip(), gr.skip(), gr.skip(), f"👂 発話待ち (音量:{rms:.4f} / 閾値:{THRESHOLD})"
+
 
 with gr.Blocks(title="Hybrid Voice Partner AI") as demo:
     gr.Markdown("## ⚡ Hybrid Voice Partner AI（ローカル＆クラウド両対応・音声対話基盤）")
@@ -421,7 +433,7 @@ with gr.Blocks(title="Hybrid Voice Partner AI") as demo:
             audio_output = gr.Audio(label="パートナーの声（音声ログ）", autoplay=True)
         with gr.Column(scale=1):
             memory_box = gr.Textbox(label="🧠 パートナーの記憶（partner_memory.json）", value=format_memory_display(load_memory()), lines=16, interactive=False)
-    mic_stream.stream(fn=process_stream, inputs=[stream_state, mic_stream, handsfree_chk, history_state, char_dropdown, mode_radio, backend_radio], outputs=[stream_state, history_state, chatbot, audio_output, memory_box, status_box])
+    mic_stream.stream(fn=process_stream, stream_every=0.25, time_limit=3600, inputs=[stream_state, mic_stream, handsfree_chk, history_state, char_dropdown, mode_radio, backend_radio], outputs=[stream_state, history_state, chatbot, audio_output, memory_box, status_box])
     stop_btn.click(fn=stop_voice_now, outputs=[status_box])
     restart_vv_btn.click(fn=restart_voicevox, outputs=[status_box])
     backend_radio.change(fn=on_backend_change, inputs=[backend_radio], outputs=[status_box])
