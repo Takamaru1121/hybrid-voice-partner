@@ -13,20 +13,19 @@
 
 ```mermaid
 flowchart LR
-    User(["ユーザー音声入力"]) --> UI["Gradio UI / 音声検知"]
-    subgraph Docker ["Docker コンテナ (WSL2 / Ubuntu)"]
-        UI --> STT["音声認識 API連携 (ホスト分離 / フォールバック付)"]
-        STT --> Router{"推論ルーティング & リソース制御"}
-        Router -- "ローカルモード" --> Local["Ollama (Qwen3 14B)"]
-        Router -- "クラウドモード (DRAM解放)" --> Cloud["Google Gemini API"]
-        Local & Cloud --> Mem[("ローカル記憶ファイル")]
-        Mem <--> Sync["非同期同期 & DR復元"]
+    User(["音声入力"]) --> UI["Gradio UI"]
+    subgraph Docker ["Dockerコンテナ群 (WSL2)"]
+        UI --> Router{"ルーティング & 制御"}
+        Router -- "API合成" --> TTS["VOICEVOXコンテナ"]
+        Router --> Mem[("記憶JSON")]
     end
-    Router -- "動的ゲートウェイ通信" --> TTS["VOICEVOX Engine (Dockerコンテナ)"]
+    subgraph Host ["Windowsホスト (GPU直結)"]
+        Router -. "音声認識" .-> STT["ホストSTT API"]
+        Router -. "ローカル推論" .-> Local["Ollama (GPU直結)"]
+    end
+    Router -- "クラウド推論" --> Cloud["Gemini API"]
+    Mem <--> FS[("Firestore (東京)")]
     TTS --> User
-    subgraph GCP ["Google Cloud (Terraform管理)"]
-        Sync <--> FS[("Firestore (東京リージョン)")]
-    end
 ```
 
 ## 💻 検証環境・技術スタック
