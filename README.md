@@ -119,7 +119,7 @@ pip install -r requirements.txt
 
 ---
 
-### ✅ 環境再現性・可搬性（Portability & Reproducibility）の検証実績
+## ✅ 環境再現性・可搬性（Portability & Reproducibility）の検証実績
 
 第三者の環境やクラウド環境へ展開しても同一の挙動を再現できるよう、以下の標準化と検証を実施済みです。
 
